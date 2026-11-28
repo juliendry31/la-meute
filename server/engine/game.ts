@@ -10,7 +10,7 @@ export type Statut = 'joueur' | 'attente' | 'spectateur' | 'aucun';
 export interface Membre { id: string; nom: string; avatar: string | null; invite: boolean }
 export interface Joueur extends Membre { role?: RoleId; vivant: boolean; connecte: boolean; muet: boolean }
 interface EnAttente extends Membre { type: 'demande' | 'file'; depuis: number }
-interface Message { id: number; canal: Canal; auteur: string; nom: string; texte: string; t: number }
+interface Message { id: number; canal: Canal; auteur: string; nom: string; texte: string; t: number; systeme?: boolean }
 interface Evenement { t: number; type: string; texte: string; cible?: string; role?: RoleId }
 
 export interface Reglages {
@@ -119,7 +119,11 @@ export class Partie {
   entrer(m: Membre, motDePasse = ''): Statut {
     if (this.bannis.has(m.id)) refuser("Tu ne peux pas rejoindre cette partie.");
     const s = this.statut(m.id);
-    if (s !== 'aucun') { const j = this.joueur(m.id); if (j) { j.connecte = true; j.nom = m.nom; j.avatar = m.avatar; } return s; }
+    if (s !== 'aucun') {
+      const j = this.joueur(m.id);
+      if (j) { this.annulerDepart(m.id); if (!j.connecte) this.systeme(`${m.nom} est revenu`); j.connecte = true; j.nom = m.nom; j.avatar = m.avatar; }
+      return s;
+    }
     if (this.reglages.motDePasse && motDePasse !== this.reglages.motDePasse) refuser('MOT_DE_PASSE');
     if (this.phase !== 'lobby') {
       if (!this.reglages.spectateurs) refuser('La partie a déjà commencé.');
@@ -135,31 +139,61 @@ export class Partie {
     }
     this.joueurs.push(this.nouveauJoueur(m));
     this.ajusterCompo();
+    this.systeme(`${m.nom} a rejoint la partie`);
     this.bus.animation('arrivee', { id: m.id });
     this.bus.changement();
     return 'joueur';
   }
 
   quitter(id: string) {
+    this.annulerDepart(id);
     this.attente = this.attente.filter(a => a.id !== id);
     this.spectateurs.delete(id);
     const j = this.joueur(id);
     if (!j) { this.bus.changement(); return; }
     if (this.phase === 'lobby' || this.phase === 'fin') {
       this.joueurs = this.joueurs.filter(x => x.id !== id);
+      this.systeme(`${j.nom} a quitté la partie`);
       this.bus.animation('depart', { id });
-      if (id === this.hoteId && this.joueurs[0]) this.hoteId = this.joueurs[0].id;
       this.promouvoirFile();
       this.ajusterCompo();
     } else {
-      j.connecte = false; // en jeu : le joueur reste, il pourra revenir
+      // En pleine partie : le joueur qui part est éliminé (son rôle est révélé).
+      j.connecte = false;
+      this.systeme(`${j.nom} a quitté la partie`);
+      if (j.vivant) {
+        this.tuer([id], 'abandon');
+        this.verifierEtapeTerminee();
+        const v = this.victoire();
+        if (v) this.terminer(v);
+      }
+    }
+    if (id === this.hoteId) {
+      const suivant = this.joueurs.find(x => x.id !== id && x.connecte) || this.joueurs.find(x => x.id !== id);
+      if (suivant) this.hoteId = suivant.id;
     }
     this.bus.changement();
   }
 
+  // Déconnexion (onglet fermé, réseau coupé) : on laisse un délai pour revenir, puis le joueur quitte vraiment.
+  private departs = new Map<string, NodeJS.Timeout>();
+  private annulerDepart(id: string) { const t = this.departs.get(id); if (t) { clearTimeout(t); this.departs.delete(id); } }
   connexion(id: string, connecte: boolean) {
     const j = this.joueur(id);
-    if (j && j.connecte !== connecte) { j.connecte = connecte; this.bus.changement(); }
+    if (connecte) { this.annulerDepart(id); if (j && !j.connecte) { j.connecte = true; this.systeme(`${j.nom} est revenu`); this.bus.changement(); } return; }
+    if (j && j.connecte) { j.connecte = false; this.bus.changement(); }
+    if (!j && !this.attente.some(a => a.id === id) && !this.spectateurs.has(id)) return;
+    this.annulerDepart(id);
+    const enJeu = !['lobby', 'fin'].includes(this.phase);
+    const delai = (this.joueur(id) && enJeu ? 60 : 15) * 1000;
+    const t = setTimeout(() => { this.departs.delete(id); const x = this.joueur(id); if (!x || !x.connecte) this.quitter(id); }, delai);
+    t.unref?.();
+    this.departs.set(id, t);
+  }
+
+  private systeme(texte: string) {
+    this.messages.push({ id: ++this.msgId, canal: 'village', auteur: '', nom: '', texte, t: Date.now(), systeme: true });
+    if (this.messages.length > 400) this.messages.splice(0, 100);
   }
 
   private promouvoirFile() {
@@ -169,6 +203,7 @@ export class Partie {
       if (i < 0) break;
       const [a] = this.attente.splice(i, 1);
       this.joueurs.push(this.nouveauJoueur(a));
+      this.systeme(`${a.nom} a rejoint la partie`);
       this.bus.animation('arrivee', { id: a.id });
     }
   }
@@ -182,6 +217,7 @@ export class Partie {
     const [a] = this.attente.splice(i, 1);
     this.joueurs.push(this.nouveauJoueur(a));
     this.ajusterCompo();
+    this.systeme(`${a.nom} a rejoint la partie`);
     this.bus.animation('arrivee', { id });
     this.bus.changement();
   }
@@ -198,6 +234,7 @@ export class Partie {
     for (const a of tires) {
       this.attente = this.attente.filter(x => x.id !== a.id);
       this.joueurs.push(this.nouveauJoueur(a));
+      this.systeme(`${a.nom} a rejoint la partie`);
       this.bus.animation('arrivee', { id: a.id });
     }
     this.ajusterCompo();
@@ -342,7 +379,7 @@ export class Partie {
     this.minuteur = setTimeout(() => { this.minuteur = null; suite(); }, secondes * 1000);
   }
   private arreterMinuteur() { if (this.minuteur) clearTimeout(this.minuteur); this.minuteur = null; }
-  detruire() { this.arreterMinuteur(); }
+  detruire() { this.arreterMinuteur(); for (const t of this.departs.values()) clearTimeout(t); this.departs.clear(); }
 
   private vivants() { return this.joueurs.filter(j => j.vivant); }
   private avecRole(r: RoleId) { return this.vivants().filter(j => j.role === r); }
@@ -420,11 +457,11 @@ export class Partie {
       const role = ROLES[j.role!];
       const raisons: Record<string, string> = {
         nuit: 'est mort cette nuit', vote: 'a été éliminé par le village',
-        chasseur: 'a été abattu par le chasseur', expulsion: 'a quitté le village',
+        chasseur: 'a été abattu par le chasseur', expulsion: 'a quitté le village', abandon: 'a quitté la partie',
       };
       this.journal.push({ t: Date.now(), type: 'mort', cible: id, role: j.role, texte: `${j.nom} ${raisons[cause] || 'est mort'}. C'était ${role.nom === 'Sorcière' || role.nom === 'Voyante' ? 'la' : 'le'} ${role.nom}.` });
       this.bus.animation('mort', { id, role: j.role, cause });
-      if (j.role === 'chasseur' && cause !== 'expulsion') this.chasseursEnAttente.push(id);
+      if (j.role === 'chasseur' && cause !== 'expulsion' && cause !== 'abandon') this.chasseursEnAttente.push(id);
     }
   }
 
