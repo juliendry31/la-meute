@@ -315,6 +315,7 @@ function majPartie() {
     for (const id of [...E.parlent]) if (id !== E.moi?.id) E.parlent.delete(id); // les salons vocaux changent à chaque phase
     if (p.phase === 'lobby') { E.finFermee = false; $('.ecran-noir.fin-ecran')?.remove(); }
   }
+  sons.ambiance(p.phase === 'nuit' ? 'nuit' : 'jour');
   document.body.className = (p.phase === 'nuit' ? 'nuit' : p.phase === 'distribution' ? 'crepuscule' : 'jour') + ' en-jeu';
   $('.jeu').classList.toggle('avec-rassemblement', p.phase === 'lobby');
   majEnseigne(); majTable(); majRassemblement(); majCote(); majBasGauche(); majConsigne();

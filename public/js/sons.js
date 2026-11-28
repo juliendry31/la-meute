@@ -1,9 +1,9 @@
-// Effets sonores synthétisés (aucun fichier à télécharger) et narrateur.
+// Effets sonores (enregistrements libres CC0) et narrateur.
 // Le narrateur joue /audio/narrateur/<cle>.mp3 s'il existe, sinon la synthèse vocale du navigateur.
 
 let ctx = null;
 const reglages = { effets: 0.6, narrateur: 0.9 };
-export function volumes(v) { Object.assign(reglages, v); }
+export function volumes(v) { Object.assign(reglages, v); if (typeof ambianceActuelle !== 'undefined' && ambianceActuelle) { const m = ambianceActuelle; ambianceActuelle = undefined; ambiance(m); } }
 function ac() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
   if (ctx.state === 'suspended') ctx.resume();
@@ -24,72 +24,71 @@ export async function sonInterface(nom) {
   } catch {}
 }
 
-function env(g, t, a, d, v) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); }
-function sortie() { const c = ac(); const g = c.createGain(); g.gain.value = reglages.effets; g.connect(c.destination); return g; }
+// Vrais enregistrements libres (CC0) : voir CREDITS.md
+const SONS = {
+  feu: '/audio/feu.mp3', nuit: '/audio/nuit.mp3', hurlement: '/audio/hurlement.mp3', hibou: '/audio/hibou.mp3',
+  cloche: '/audio/cloche.mp3', oiseaux: '/audio/oiseaux.mp3', coeur: '/audio/coeur.mp3', tic: '/audio/tic.mp3',
+  gong: '/audio/gong.mp3', carte: '/audio/carte.mp3', victoire: '/audio/victoire.mp3', pas: '/audio/pas.mp3', tir: '/audio/tir.mp3',
+};
+const buffers = {};
+function charger(nom) {
+  const c = ac();
+  if (!buffers[nom]) buffers[nom] = fetch(SONS[nom]).then(r => r.arrayBuffer()).then(b => c.decodeAudioData(b)).catch(() => { delete buffers[nom]; return null; });
+  return buffers[nom];
+}
+export async function jouer(nom, volume = 1, delai = 0) {
+  if (reglages.effets <= 0) return;
+  try {
+    const c = ac(); const buf = await charger(nom); if (!buf) return;
+    const s = c.createBufferSource(), g = c.createGain();
+    s.buffer = buf; g.gain.value = reglages.effets * volume;
+    s.connect(g); g.connect(c.destination); s.start(c.currentTime + delai);
+  } catch {}
+}
 
 export const effets = {
-  hurlement() {
-    const c = ac(), t = c.currentTime, out = sortie();
-    for (const [f0, dec] of [[330, 0], [495, 0.15]]) {
-      const o = c.createOscillator(), g = c.createGain(), lfo = c.createOscillator(), lg = c.createGain();
-      o.type = 'sawtooth'; lfo.frequency.value = 5.5; lg.gain.value = 9;
-      lfo.connect(lg); lg.connect(o.frequency);
-      const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1200;
-      o.frequency.setValueAtTime(f0 * 0.7, t + dec); o.frequency.linearRampToValueAtTime(f0, t + dec + 0.6); o.frequency.linearRampToValueAtTime(f0 * 1.06, t + dec + 1.6); o.frequency.linearRampToValueAtTime(f0 * 0.6, t + dec + 2.6);
-      env(g, t + dec, 0.5, 2.3, 0.12);
-      o.connect(f); f.connect(g); g.connect(out); o.start(t + dec); lfo.start(t + dec); o.stop(t + dec + 3); lfo.stop(t + dec + 3);
-    }
-  },
-  cloche() {
-    const c = ac(), t = c.currentTime, out = sortie();
-    for (const [f, v] of [[523, .25], [1046, .12], [1568, .08], [2093, .05]]) {
-      const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; env(g, t, 0.005, 2.8, v); o.connect(g); g.connect(out); o.start(t); o.stop(t + 3);
-    }
-  },
-  tambour() {
-    const c = ac(), t = c.currentTime, out = sortie();
-    for (const d of [0, 0.32, 0.64]) {
-      const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(120, t + d); o.frequency.exponentialRampToValueAtTime(45, t + d + 0.3);
-      env(g, t + d, 0.005, 0.35, 0.5); o.connect(g); g.connect(out); o.start(t + d); o.stop(t + d + 0.4);
-    }
-  },
-  mort() {
-    const c = ac(), t = c.currentTime, out = sortie();
-    const o = c.createOscillator(), g = c.createGain(); o.type = 'triangle';
-    o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(30, t + 1.2); env(g, t, 0.01, 1.3, 0.6);
-    o.connect(g); g.connect(out); o.start(t); o.stop(t + 1.4);
-    effets.bruit(0.4, 400, 0.25);
-  },
-  bruit(duree, freq, v) {
-    const c = ac(), t = c.currentTime, out = sortie();
-    const b = c.createBuffer(1, c.sampleRate * duree, c.sampleRate), d = b.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
-    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = b; f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = v;
-    s.connect(f); f.connect(g); g.connect(out); s.start(t);
-  },
-  carte() { effets.bruit(0.18, 3000, 0.18); },
-  clic() { sonInterface('clic'); },
-  victoire() {
-    const c = ac(), t = c.currentTime, out = sortie();
-    [392, 523, 659, 784].forEach((f, i) => { const o = c.createOscillator(), g = c.createGain(); o.type = 'triangle'; o.frequency.value = f; env(g, t + i * 0.16, 0.01, 1.4, 0.18); o.connect(g); g.connect(out); o.start(t + i * 0.16); o.stop(t + i * 0.16 + 1.6); });
-  },
-  arrivee() {
-    const c = ac(), t = c.currentTime, out = sortie(); const o = c.createOscillator(), g = c.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(440, t); o.frequency.linearRampToValueAtTime(660, t + 0.12); env(g, t, 0.01, 0.3, 0.12); o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4);
-  },
+  hurlement() { jouer('hurlement', 0.8); },
+  cloche() { jouer('cloche', 0.7); jouer('oiseaux', 0.35, 1.2); },
+  tambour() { jouer('gong', 0.6); },
+  mort() { jouer('coeur', 0.9); },
+  carte() { jouer('carte', 0.8); },
+  clic() { jouer('tic', 0.5); },
+  victoire() { jouer('victoire', 0.8); },
+  arrivee() { jouer('pas', 0.6); },
+  tir() { jouer('tir', 0.8); },
 };
 
-// Crépitement du feu en continu (très discret)
-let feuActif = null;
-export function ambianceFeu(on) {
-  if (!on) { feuActif?.stop(); feuActif = null; return; }
-  if (feuActif) return;
-  let arret = false;
-  const boucle = () => { if (arret) return; if (reglages.effets > 0) effets.bruit(0.03 + Math.random() * 0.05, 1800 + Math.random() * 2500, 0.05 * reglages.effets); setTimeout(boucle, 80 + Math.random() * 420); };
-  boucle();
-  feuActif = { stop: () => { arret = true; } };
+// Ambiance en boucle : feu de camp le jour, grillons et hibou la nuit (fondu entre les deux)
+const pistes = {};
+let ambianceActuelle = null, minuteurHibou = null;
+async function piste(nom) {
+  if (pistes[nom]) return pistes[nom];
+  const c = ac(); const buf = await charger(nom); if (!buf) return null;
+  const s = c.createBufferSource(), g = c.createGain();
+  s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(c.destination);
+  s.start(0, Math.random() * buf.duration);
+  return (pistes[nom] = { s, g });
 }
+async function fondu(nom, cible) {
+  const p = await piste(nom); if (!p) return;
+  const c = ac(), t = c.currentTime;
+  p.g.gain.cancelScheduledValues(t); p.g.gain.setValueAtTime(p.g.gain.value, t);
+  p.g.gain.linearRampToValueAtTime(cible * reglages.effets, t + 2.5);
+}
+export function ambiance(mode) {
+  if (mode === ambianceActuelle) return;
+  ambianceActuelle = mode;
+  clearTimeout(minuteurHibou);
+  try {
+    if (!mode) { fondu('feu', 0); fondu('nuit', 0); return; }
+    if (mode === 'nuit') {
+      fondu('feu', 0.12); fondu('nuit', 0.45);
+      const hibou = () => { if (ambianceActuelle !== 'nuit') return; jouer('hibou', 0.35); minuteurHibou = setTimeout(hibou, 18000 + Math.random() * 25000); };
+      minuteurHibou = setTimeout(hibou, 6000 + Math.random() * 8000);
+    } else { fondu('feu', 0.3); fondu('nuit', 0); }
+  } catch {}
+}
+export function ambianceFeu(on) { ambiance(on ? 'jour' : null); }
 
 let voixFr = null;
 function choisirVoix() {
