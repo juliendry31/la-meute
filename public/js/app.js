@@ -499,8 +499,20 @@ function majConsigne() {
 }
 
 // ----- Panneau de droite : chat et journal -----
-const NOMS_CANAUX = { village: 'Village', loups: 'Meute', morts: 'Morts', journal: 'Journal' };
+const NOMS_CANAUX = { village: 'Village', loups: 'Meute', morts: 'Morts' };
+const ICONES_GENRE = { mort: 'crane', vote: 'vote', annonce: 'lune', info: 'feu' };
+// Ligne d'annonce dans le chat (arrivées, départs, morts, votes, étapes de la partie)
+function ligneSysteme(m) {
+  const ico = m.genre === 'annonce' ? (['jour', 'debat', 'vote', 'verdict'].includes(m.cle) || m.cle?.startsWith('fin') ? 'soleil' : 'lune') : (ICONES_GENRE[m.genre] || 'feu');
+  return `<div class="msg systeme ${m.genre || 'info'}">${art.icone(ico)}<span>${h(m.texte)}</span></div>`;
+}
+function ligneMessage(m, avatars) {
+  if (m.systeme) return ligneSysteme(m);
+  if (m.secret) return `<div class="msg secret">${art.icone('oeil')}<span>${h(m.texte)}</span></div>`;
+  return `<div class="msg ${m.canal}">${avatarHTML(avatars[m.auteur] || { id: m.auteur, nom: m.nom })}<div class="bulle"><b>${h(m.nom)}</b>${h(m.texte)}</div></div>`;
+}
 function construireCote() {
+  E.cleFil = null;
   $('#cote').innerHTML = `<div class="onglets" id="onglets"></div><div class="carnet verre"><div class="fil" id="fil"></div><div class="reactions" id="reactions" hidden></div>
     <form class="saisie" id="f-chat"><input type="text" id="msg" maxlength="300" autocomplete="off"><button class="btn mini">${art.icone('fleche', 'droite')}</button></form>
     <div class="saisie canal" id="canal-ecriture" style="border:0;padding-top:0"></div></div>`;
@@ -517,23 +529,26 @@ function majCote() {
   const msgs = p.messages;
   const canaux = ['village', ...['loups', 'morts'].filter(c => msgs.some(m => m.canal === c) || (c === 'loups' && moi.role === 'loup' && enJeu()) || (c === 'morts' && !moi.vivant && enJeu()))]
     .filter(c => !(masque() && c === 'loups' && moi.vivant));
-  canaux.push('journal');
   if (!canaux.includes(E.onglet)) E.onglet = 'village';
-  const dernier = (c) => c === 'journal' ? (p.journal.at(-1)?.t || 0) : (msgs.filter(m => m.canal === c).at(-1)?.id || 0);
+  const dernier = (c) => msgs.filter(m => m.canal === c).at(-1)?.id || 0;
   E.lus[E.onglet] = dernier(E.onglet);
   $('#onglets').innerHTML = canaux.map(c => `<button data-o="${c}" class="${E.onglet === c ? 'actif' : ''}">${NOMS_CANAUX[c]}${dernier(c) > (E.lus[c] || 0) ? '<i class="non-lu"></i>' : ''}</button>`).join('');
   const fil = $('#fil'); const enBas = fil.scrollHeight - fil.scrollTop - fil.clientHeight < 40;
-  if (E.onglet === 'journal') {
-    const secrets = masque() ? [] : p.secrets.map(s => ({ ...s, secret: true }));
-    const tout = [...p.journal, ...secrets].sort((a, b) => a.t - b.t);
-    fil.innerHTML = tout.map(e => `<div class="msg ${e.secret ? 'secret' : 'evt ' + e.type}">${h(e.texte)}</div>`).join('') || '<div class="vide">Le journal du village est encore vierge.</div>';
-  } else {
-    const avatars = Object.fromEntries(p.joueurs.map(j => [j.id, j]));
-    fil.innerHTML = msgs.filter(m => m.canal === E.onglet).map(m => m.systeme ? `<div class="msg systeme">${h(m.texte)}</div>` : `<div class="msg ${m.canal}">${avatarHTML(avatars[m.auteur] || { id: m.auteur, nom: m.nom })}<div class="bulle"><b>${h(m.nom)}</b>${h(m.texte)}</div></div>`).join('') || `<div class="vide">${E.onglet === 'village' ? 'Personne n\'a encore parlé.' : 'Rien pour le moment.'}</div>`;
+  const avatars = Object.fromEntries(p.joueurs.map(j => [j.id, j]));
+  let liste = msgs.filter(m => m.canal === E.onglet);
+  // Les visions privées (voyante, sorcière…) s'intercalent dans le chat du village, visibles par toi seul
+  if (E.onglet === 'village' && !masque()) liste = [...liste, ...p.secrets.map(s => ({ ...s, secret: true }))].sort((a, b) => a.t - b.t);
+  // On ne redessine que si le contenu a changé, et seuls les nouveaux messages s'animent
+  const cleFil = E.onglet + '|' + liste.length + '|' + (liste.at(-1)?.id ?? liste.at(-1)?.t ?? 0) + '|' + masque();
+  if (E.cleFil !== cleFil) {
+    const vus = E.vusFil?.[E.onglet] || new Set();
+    fil.innerHTML = liste.map(m => { const k = m.id ?? 's' + m.t; const html = ligneMessage(m, avatars); return vus.has(k) ? html : html.replace('class="msg ', 'class="msg neuf '); }).join('') || `<div class="vide">${E.onglet === 'village' ? 'Personne n\'a encore parlé.' : 'Rien pour le moment.'}</div>`;
+    E.vusFil = { ...(E.vusFil || {}), [E.onglet]: new Set(liste.map(m => m.id ?? 's' + m.t)) };
+    E.cleFil = cleFil;
   }
   if (enBas) fil.scrollTop = fil.scrollHeight;
   const canal = moi.canalEcriture;
-  if (canal && canal !== E.dernierCanal && canaux.includes(canal)) { E.dernierCanal = canal; if (E.onglet !== canal && E.onglet !== 'journal') { E.onglet = canal; return majCote(); } }
+  if (canal && canal !== E.dernierCanal && canaux.includes(canal)) { E.dernierCanal = canal; if (E.onglet !== canal) { E.onglet = canal; return majCote(); } }
   E.dernierCanal = canal;
   const input = $('#msg');
   input.disabled = !canal; input.placeholder = canal ? `Écrire ${{ village: 'au village', loups: 'à la meute', morts: 'aux morts' }[canal]}…` : (moi.statut === 'spectateur' ? 'Les spectateurs ne peuvent pas écrire' : 'Silence, la nuit est tombée');
@@ -715,14 +730,25 @@ function popoverJoueur(id) {
 
 // ================= Annonces et animations =================
 function surAnnonce({ cle, texte }) {
-  if (E.mode === 'obs' && !E.sonObs) { sousTitre(texte); return; }
+  if (E.mode === 'obs' && !E.sonObs) { sousTitre(texte, cle); return; }
   if (E.mode !== 'prive') sons.narrer(cle, texte);
-  sousTitre(texte);
+  sousTitre(texte, cle);
   if (cle === 'loups') setTimeout(() => sons.effets.hurlement(), 600);
 }
-function sousTitre(t) {
-  const s = $('#sous-titre') || $('.obs-bandeau'); if (!s) return;
-  s.textContent = t;
+const CARTES_ANNONCE = { voyante: 'voyante', loups: 'loup', sorciere: 'sorciere', chasseur: 'chasseur', distribution: 'dos' };
+const ICONES_ANNONCE = { nuit: 'lune', jour: 'soleil', debat: 'soleil', vote: 'vote', verdict: 'vote' };
+let minuteurAnnonce = null;
+function sousTitre(t, cle = '') {
+  const s = $('#sous-titre') || $('.obs-annonce'); if (!s) return;
+  const carte = CARTES_ANNONCE[cle];
+  const ico = ICONES_ANNONCE[cle] || (cle.startsWith('fin') ? 'trophee2' : null);
+  s.innerHTML = `<div class="annonce-haut verre ${carte ? 'avec-carte' : ''}">
+    ${carte ? `<div class="carte-annonce">${art.carteRole(carte, '', '', true)}</div>` : ico ? `<div class="ico-annonce">${art.icone(ico)}</div>` : ''}
+    <div class="texte-annonce">${h(t)}</div></div>`;
+  s.classList.remove('sortie'); void s.offsetWidth; s.classList.add('visible');
+  clearTimeout(minuteurAnnonce);
+  // La carte du rôle réveillé reste affichée pendant son tour ; les autres annonces disparaissent après quelques secondes
+  if (!carte || cle === 'distribution') minuteurAnnonce = setTimeout(() => s.classList.add('sortie'), 7000);
 }
 let fileMorts = Promise.resolve();
 function surAnimation(a) {
@@ -902,7 +928,7 @@ function pageObs(code, params) {
   document.body.className = 'obs jour' + (transparent ? ' transparent' : '');
   if (!transparent) $('#fond').innerHTML = art.scene();
   app.innerHTML = `<div class="obs-racine"><div class="table" id="table" style="${transparent ? 'top:auto;height:380px;bottom:70px' : ''}">${transparent ? '' : `<div class="feu-centre">${art.feu()}</div>`}</div>
-    <div id="enseigne"></div><div class="obs-bandeau verre" id="bandeau" hidden></div></div>`;
+    <div id="enseigne"></div><div class="obs-annonce sous-titre"></div><div class="obs-chat verre" id="obs-chat" hidden><div class="fil" id="obs-fil"></div></div></div>`;
   const ajuster = () => { $('.obs-racine').style.transform = `scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`; };
   addEventListener('resize', ajuster); ajuster();
   const s = connecterSocket();
@@ -926,8 +952,16 @@ function majObs() {
     majTable(t, vueObs);
     $$('.joueur', t).forEach((el, i) => { el.style.left = `${((i + 0.5) / n) * 100}%`; el.style.top = '96%'; });
   } else majTable($('#table'), vueObs);
-  const b = $('#bandeau'); const dernier = p.journal.at(-1);
-  b.hidden = !dernier; if (dernier) b.textContent = dernier.texte;
+  // Chat public : visible le jour, masqué la nuit
+  const chat = $('#obs-chat'); const msgs = p.messages || [];
+  chat.hidden = p.phase === 'nuit' || !msgs.length;
+  if (!transparent) $('.obs-racine').classList.toggle('avec-chat', !chat.hidden);
+  const derniers = msgs.at(-1)?.id || 0;
+  if (!chat.hidden && E.obsDernierMsg !== derniers) {
+    E.obsDernierMsg = derniers;
+    const avatars = Object.fromEntries(p.joueurs.map(j => [j.id, j]));
+    const fil = $('#obs-fil'); fil.innerHTML = msgs.slice(-14).map(m => ligneMessage(m, avatars)).join(''); fil.scrollTop = fil.scrollHeight;
+  }
   if (p.phase === 'fin' && !$('.fin-ecran')) setTimeout(montrerFin, 3000);
   if (p.phase !== 'fin') $('.fin-ecran')?.remove();
 }
