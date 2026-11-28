@@ -2,10 +2,14 @@
 // Le narrateur joue /audio/narrateur/<cle>.mp3 s'il existe, sinon la synthèse vocale du navigateur.
 
 let ctx = null;
-const reglages = { effets: 0.6, narrateur: 0.9 };
-export function volumes(v) { Object.assign(reglages, v); if (typeof ambianceActuelle !== 'undefined' && ambianceActuelle) { const m = ambianceActuelle; ambianceActuelle = undefined; ambiance(m); } }
+const reglages = { effets: 0.6, narrateur: 0.9, general: 1 };
+const NIVEAU = 0.45; // les enregistrements sont normalisés fort : on les baisse globalement
+let maitre = null;
+export function volumes(v) { Object.assign(reglages, v); majMaitre(); }
+function majMaitre() { if (maitre) maitre.gain.setTargetAtTime(reglages.effets * reglages.general * NIVEAU, ctx.currentTime, 0.03); }
 function ac() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!maitre) { maitre = ctx.createGain(); maitre.gain.value = reglages.effets * reglages.general * NIVEAU; maitre.connect(ctx.destination); }
   if (ctx.state === 'suspended') ctx.resume();
   return ctx;
 }
@@ -20,7 +24,7 @@ export async function sonInterface(nom) {
     const c = ac();
     if (!tampons[nom]) tampons[nom] = fetch(FICHIERS[nom]).then(r => r.arrayBuffer()).then(b => c.decodeAudioData(b));
     const buf = await tampons[nom]; const s = c.createBufferSource(), g = c.createGain();
-    s.buffer = buf; g.gain.value = reglages.effets * 0.6; s.connect(g); g.connect(c.destination); s.start();
+    s.buffer = buf; g.gain.value = 0.8; s.connect(g); g.connect(maitre); s.start();
   } catch {}
 }
 
@@ -41,8 +45,8 @@ export async function jouer(nom, volume = 1, delai = 0) {
   try {
     const c = ac(); const buf = await charger(nom); if (!buf) return;
     const s = c.createBufferSource(), g = c.createGain();
-    s.buffer = buf; g.gain.value = reglages.effets * volume;
-    s.connect(g); g.connect(c.destination); s.start(c.currentTime + delai);
+    s.buffer = buf; g.gain.value = volume;
+    s.connect(g); g.connect(maitre); s.start(c.currentTime + delai);
   } catch {}
 }
 
@@ -65,7 +69,7 @@ async function piste(nom) {
   if (pistes[nom]) return pistes[nom];
   const c = ac(); const buf = await charger(nom); if (!buf) return null;
   const s = c.createBufferSource(), g = c.createGain();
-  s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(c.destination);
+  s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(maitre);
   s.start(0, Math.random() * buf.duration);
   return (pistes[nom] = { s, g });
 }
@@ -73,7 +77,7 @@ async function fondu(nom, cible) {
   const p = await piste(nom); if (!p) return;
   const c = ac(), t = c.currentTime;
   p.g.gain.cancelScheduledValues(t); p.g.gain.setValueAtTime(p.g.gain.value, t);
-  p.g.gain.linearRampToValueAtTime(cible * reglages.effets, t + 2.5);
+  p.g.gain.linearRampToValueAtTime(cible, t + 2.5);
 }
 export function ambiance(mode) {
   if (mode === ambianceActuelle) return;
@@ -82,10 +86,10 @@ export function ambiance(mode) {
   try {
     if (!mode) { fondu('feu', 0); fondu('nuit', 0); return; }
     if (mode === 'nuit') {
-      fondu('feu', 0.12); fondu('nuit', 0.45);
+      fondu('feu', 0.08); fondu('nuit', 0.4);
       const hibou = () => { if (ambianceActuelle !== 'nuit') return; jouer('hibou', 0.35); minuteurHibou = setTimeout(hibou, 18000 + Math.random() * 25000); };
       minuteurHibou = setTimeout(hibou, 6000 + Math.random() * 8000);
-    } else { fondu('feu', 0.3); fondu('nuit', 0); }
+    } else { fondu('feu', 0.22); fondu('nuit', 0); }
   } catch {}
 }
 export function ambianceFeu(on) { ambiance(on ? 'jour' : null); }
@@ -104,12 +108,12 @@ export function narrer(cle, texte) {
     if (!('speechSynthesis' in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(texte);
-    u.lang = 'fr-FR'; if (voixFr) u.voice = voixFr; u.rate = 0.95; u.pitch = 0.8; u.volume = reglages.narrateur;
+    u.lang = 'fr-FR'; if (voixFr) u.voice = voixFr; u.rate = 0.95; u.pitch = 0.8; u.volume = reglages.narrateur * reglages.general;
     speechSynthesis.speak(u);
   };
   if (fichiersManquants.has(cle)) return parler();
   const a = new Audio(`/audio/narrateur/${cle}.mp3`);
-  a.volume = reglages.narrateur;
+  a.volume = Math.min(1, reglages.narrateur * reglages.general);
   a.onerror = () => { fichiersManquants.add(cle); parler(); };
   a.play().catch(() => { fichiersManquants.add(cle); parler(); });
 }

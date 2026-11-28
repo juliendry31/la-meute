@@ -40,7 +40,7 @@ const E = {
   prefs: memo('prefs', { streamer: false, effets: 0.6, narrateur: 0.9 }),
   onglet: 'village', lus: {}, finFermee: false, selection: null, mode: 'jeu',
 };
-sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur });
+sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur, general: memo('voix', {}).general ?? 1 });
 const sauverPrefs = () => { garder('prefs', E.prefs); sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur }); };
 document.addEventListener('pointerdown', () => sons.debloquer(), { once: true });
 document.addEventListener('click', (e) => { if (e.target.closest('.btn, .btn-ico, .onglets button, .segment button')) sons.sonInterface('clic'); }, true);
@@ -163,14 +163,11 @@ async function pageLobby() {
   <div class="lobby">
     <div style="display:grid;gap:22px;align-content:start">
       <form class="panneau verre" id="f-creer">
-        <h2>Créer une partie</h2><p class="petit" style="margin:0 0 14px">Un lien d'invitation est créé tout de suite.</p>
-        <label class="champ"><span>Nom</span><input type="text" name="nom" maxlength="40" value="${h('Partie de ' + E.moi.nom)}"></label>
-        <label class="interrupteur"><span>Vocal intégré</span><input type="checkbox" name="vocal" checked></label>
-        <label class="interrupteur"><span>Visible dans le lobby public</span><input type="checkbox" name="publique"></label>
-        <label class="interrupteur"><span>Mode Streamer</span><input type="checkbox" name="modeStreamer" ${E.prefs.streamer ? 'checked' : ''}></label>
-        <label class="interrupteur"><span>Valider chaque joueur à l'entrée</span><input type="checkbox" name="manuelle"></label>
-        <div class="champ" style="margin-top:8px"><span>Joueurs maximum</span>
-          <div class="compteur" data-compteur="max"><button type="button" data-d="-1">−</button><b>12</b><button type="button" data-d="1">+</button></div></div>
+        <h2>Créer une partie</h2>
+        <div class="choix-type">
+          <label><input type="radio" name="type" value="publique" checked><span><b>Partie publique</b><small>Tout le monde peut la rejoindre</small></span></label>
+          <label><input type="radio" name="type" value="privee"><span><b>Partie privée</b><small>Seulement avec ton lien</small></span></label>
+        </div>
         <button class="btn braise plein grand" type="submit">Allumer le feu</button>
       </form>
       <form class="panneau verre" id="f-code">
@@ -187,13 +184,10 @@ async function pageLobby() {
     </div>
   </div></section>`;
   brancherEntete();
-  let max = 12;
-  $('[data-compteur="max"]').addEventListener('click', (e) => { const d = +e.target.dataset.d || 0; max = Math.min(16, Math.max(5, max + d)); $('[data-compteur="max"] b').textContent = max; });
   $('#f-creer').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const reglages = { nom: f.get('nom'), vocal: !!f.get('vocal'), publique: !!f.get('publique'), modeStreamer: !!f.get('modeStreamer'), admission: f.get('manuelle') ? 'manuelle' : 'auto', maxJoueurs: max };
-    if (reglages.modeStreamer && !E.prefs.streamer) { E.prefs.streamer = true; sauverPrefs(); }
+    const reglages = { nom: 'Partie de ' + E.moi.nom, vocal: true, publique: f.get('type') === 'publique', modeStreamer: !!E.prefs.streamer, admission: 'auto', maxJoueurs: 12 };
     const r = await faire('creer', { reglages });
     if (r.ok) aller('/partie/' + r.code);
   });
@@ -321,7 +315,7 @@ function majPartie() {
   majEnseigne(); majTable(); majRassemblement(); majCote(); majBasGauche(); majConsigne();
   // Les nouveaux messages apparaissent en bulle au-dessus de leur auteur
   const dernier = p.messages.at(-1)?.id || 0;
-  if (E.dernierMsgVu !== undefined) for (const m of p.messages) if (m.id > E.dernierMsgVu && !(masque() && m.canal === 'loups')) bulle(m.auteur, m.texte.length > 90 ? m.texte.slice(0, 88) + '…' : m.texte, 'bulle-message');
+  if (E.dernierMsgVu !== undefined) for (const m of p.messages) if (m.id > E.dernierMsgVu && !m.systeme && !(masque() && m.canal === 'loups')) bulle(m.auteur, m.texte.length > 90 ? m.texte.slice(0, 88) + '…' : m.texte, 'bulle-message');
   E.dernierMsgVu = dernier;
   if (p.phase === 'fin' && !E.finFermee && !$('.fin-ecran')) setTimeout(montrerFin, $('.annonce-mort') ? 3500 : 400);
   E.dernierePhase = p.phase;
@@ -535,7 +529,7 @@ function majCote() {
     fil.innerHTML = tout.map(e => `<div class="msg ${e.secret ? 'secret' : 'evt ' + e.type}">${h(e.texte)}</div>`).join('') || '<div class="vide">Le journal du village est encore vierge.</div>';
   } else {
     const avatars = Object.fromEntries(p.joueurs.map(j => [j.id, j]));
-    fil.innerHTML = msgs.filter(m => m.canal === E.onglet).map(m => `<div class="msg ${m.canal}">${avatarHTML(avatars[m.auteur] || { id: m.auteur, nom: m.nom })}<div class="bulle"><b>${h(m.nom)}</b>${h(m.texte)}</div></div>`).join('') || `<div class="vide">${E.onglet === 'village' ? 'Personne n\'a encore parlé.' : 'Rien pour le moment.'}</div>`;
+    fil.innerHTML = msgs.filter(m => m.canal === E.onglet).map(m => m.systeme ? `<div class="msg systeme">${h(m.texte)}</div>` : `<div class="msg ${m.canal}">${avatarHTML(avatars[m.auteur] || { id: m.auteur, nom: m.nom })}<div class="bulle"><b>${h(m.nom)}</b>${h(m.texte)}</div></div>`).join('') || `<div class="vide">${E.onglet === 'village' ? 'Personne n\'a encore parlé.' : 'Rien pour le moment.'}</div>`;
   }
   if (enBas) fil.scrollTop = fil.scrollHeight;
   const canal = moi.canalEcriture;
@@ -873,7 +867,7 @@ async function modaleReglages() {
   };
   f.addEventListener('input', (e) => {
     const t = e.target;
-    if (t.dataset.v === 'general') appliquerVoix({ general: +t.value });
+    if (t.dataset.v === 'general') { appliquerVoix({ general: +t.value }); sons.volumes({ general: +t.value }); }
     if (t.dataset.p === 'narrateur' || t.dataset.p === 'effets') { E.prefs[t.dataset.p] = +t.value; sauverPrefs(); }
   });
   f.addEventListener('change', (e) => {
