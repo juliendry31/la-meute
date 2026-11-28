@@ -10,7 +10,7 @@ export type Statut = 'joueur' | 'attente' | 'spectateur' | 'aucun';
 export interface Membre { id: string; nom: string; avatar: string | null; invite: boolean }
 export interface Joueur extends Membre { role?: RoleId; vivant: boolean; connecte: boolean; muet: boolean }
 interface EnAttente extends Membre { type: 'demande' | 'file'; depuis: number }
-interface Message { id: number; canal: Canal; auteur: string; nom: string; texte: string; t: number; systeme?: boolean }
+interface Message { id: number; canal: Canal; auteur: string; nom: string; texte: string; t: number; systeme?: boolean; genre?: string; cle?: string }
 interface Evenement { t: number; type: string; texte: string; cible?: string; role?: RoleId }
 
 export interface Reglages {
@@ -175,6 +175,15 @@ export class Partie {
     this.bus.changement();
   }
 
+  private evenement(e: Evenement) {
+    this.journal.push(e);
+    this.systeme(e.texte, e.type === 'mort' ? 'mort' : 'info');
+  }
+  private annoncer(cle: string, texte: string) {
+    this.bus.annonce(cle, texte);
+    this.systeme(texte, 'annonce', cle);
+  }
+
   // Déconnexion (onglet fermé, réseau coupé) : on laisse un délai pour revenir, puis le joueur quitte vraiment.
   private departs = new Map<string, NodeJS.Timeout>();
   private annulerDepart(id: string) { const t = this.departs.get(id); if (t) { clearTimeout(t); this.departs.delete(id); } }
@@ -191,8 +200,9 @@ export class Partie {
     this.departs.set(id, t);
   }
 
-  private systeme(texte: string) {
-    this.messages.push({ id: ++this.msgId, canal: 'village', auteur: '', nom: '', texte, t: Date.now(), systeme: true });
+  // Messages du village : annonces, morts, votes, arrivées et départs (un seul chat pour tout)
+  private systeme(texte: string, genre = 'info', cle?: string) {
+    this.messages.push({ id: ++this.msgId, canal: 'village', auteur: '', nom: '', texte, t: Date.now(), systeme: true, genre, cle });
     if (this.messages.length > 400) this.messages.splice(0, 100);
   }
 
@@ -367,7 +377,7 @@ export class Partie {
     this.attente = [];
     this.potions = { vie: true, mort: true };
     this.passer('distribution', DUREES_FIXES.distribution, () => this.debutNuit());
-    this.bus.annonce('distribution', 'Les cartes sont distribuées. Découvre ton rôle en secret.');
+    this.annoncer('distribution', 'Les cartes sont distribuées. Découvre ton rôle en secret.');
     this.bus.animation('distribution');
     this.bus.changement();
   }
@@ -390,7 +400,7 @@ export class Partie {
     this.soinUtilise = false; this.poisonCible = null; this.sorcierePasse = false;
     this.etape = null;
     this.phase = 'nuit';
-    this.bus.annonce('nuit', 'La nuit tombe sur le village. Tout le monde ferme les yeux.');
+    this.annoncer('nuit', 'La nuit tombe sur le village. Tout le monde ferme les yeux.');
     this.bus.animation('coucher');
     this.etapeSuivante();
   }
@@ -408,7 +418,7 @@ export class Partie {
         loups: 'Les loups-garous se réveillent et choisissent leur victime.',
         sorciere: 'La sorcière se réveille. Va-t-elle utiliser ses potions ?',
       };
-      this.bus.annonce(e, textes[e]);
+      this.annoncer(e, textes[e]);
       this.bus.changement();
       return;
     }
@@ -459,7 +469,7 @@ export class Partie {
         nuit: 'est mort cette nuit', vote: 'a été éliminé par le village',
         chasseur: 'a été abattu par le chasseur', expulsion: 'a quitté le village', abandon: 'a quitté la partie',
       };
-      this.journal.push({ t: Date.now(), type: 'mort', cible: id, role: j.role, texte: `${j.nom} ${raisons[cause] || 'est mort'}. C'était ${role.nom === 'Sorcière' || role.nom === 'Voyante' ? 'la' : 'le'} ${role.nom}.` });
+      this.evenement({ t: Date.now(), type: 'mort', cible: id, role: j.role, texte: `${j.nom} ${raisons[cause] || 'est mort'}. C'était ${role.nom === 'Sorcière' || role.nom === 'Voyante' ? 'la' : 'le'} ${role.nom}.` });
       this.bus.animation('mort', { id, role: j.role, cause });
       if (j.role === 'chasseur' && cause !== 'expulsion' && cause !== 'abandon') this.chasseursEnAttente.push(id);
     }
@@ -471,11 +481,10 @@ export class Partie {
     if (this.cibleLoups && !this.soinUtilise) morts.add(this.cibleLoups);
     if (this.poisonCible) morts.add(this.poisonCible);
     this.mortsNuit = [...morts];
-    this.tuer(this.mortsNuit, 'nuit');
-    if (!this.mortsNuit.length) this.journal.push({ t: Date.now(), type: 'info', texte: 'Miracle : personne n\'est mort cette nuit.' });
-    this.bus.annonce('jour', this.mortsNuit.length
+    this.annoncer('jour', this.mortsNuit.length
       ? `Le village se réveille. ${this.mortsNuit.length > 1 ? 'Deux corps ont été découverts' : 'Un corps a été découvert'}.`
       : 'Le village se réveille. Personne n\'est mort cette nuit.');
+    this.tuer(this.mortsNuit, 'nuit');
     this.bus.animation('lever');
     this.suiteApresMorts = () => this.debat();
     this.passer('aube', DUREES_FIXES.aube, () => this.apresMorts());
@@ -488,7 +497,7 @@ export class Partie {
     while (this.chasseursEnAttente.length && !this.joueur(this.chasseursEnAttente[0])) this.chasseursEnAttente.shift();
     if (this.chasseursEnAttente.length) {
       this.passer('chasseur', DUREES_FIXES.chasseur, () => { this.chasseursEnAttente.shift(); this.apresMorts(); });
-      this.bus.annonce('chasseur', 'Le chasseur, dans un dernier souffle, saisit son fusil…');
+      this.annoncer('chasseur', 'Le chasseur, dans un dernier souffle, saisit son fusil…');
       this.bus.changement();
       return;
     }
@@ -498,14 +507,14 @@ export class Partie {
 
   private debat() {
     this.passer('debat', this.reglages.dureeDebat, () => this.debutVote());
-    this.bus.annonce('debat', 'Place au débat. Qui sont les loups-garous ?');
+    this.annoncer('debat', 'Place au débat. Qui sont les loups-garous ?');
     this.bus.changement();
   }
 
   private debutVote() {
     this.votes.clear();
     this.passer('vote', this.reglages.dureeVote, () => this.finVote());
-    this.bus.annonce('vote', `Vous avez ${this.reglages.dureeVote} secondes pour voter.`);
+    this.annoncer('vote', `Vous avez ${this.reglages.dureeVote} secondes pour voter.`);
     this.bus.animation('vote');
     this.bus.changement();
   }
@@ -513,9 +522,17 @@ export class Partie {
   private finVote() {
     const elu = this.majorite(this.votes, this.reglages.egalite === 'aleatoire');
     this.eliminesVote = elu;
+    // Récapitulatif public : qui a reçu combien de voix
+    const compte = new Map<string, string[]>();
+    for (const [votant, cible] of this.votes) {
+      const v = this.joueur(votant), c = this.joueur(cible);
+      if (v?.vivant && c?.vivant) compte.set(c.nom, [...(compte.get(c.nom) || []), v.nom]);
+    }
+    const recap = [...compte].sort((x, y) => y[1].length - x[1].length).map(([nom, qui]) => `${nom} ${qui.length} voix (${qui.join(', ')})`);
+    this.systeme(recap.length ? `Résultat du vote : ${recap.join(' · ')}` : 'Personne n\'a voté.', 'vote');
+    this.annoncer('verdict', elu ? 'Le village a rendu son verdict.' : 'Le village n\'a pas réussi à se mettre d\'accord.');
     if (elu) this.tuer([elu], 'vote');
-    else this.journal.push({ t: Date.now(), type: 'info', texte: 'Le village n\'arrive pas à se décider : personne n\'est éliminé.' });
-    this.bus.annonce('verdict', elu ? 'Le village a rendu son verdict.' : 'Le village n\'a pas réussi à se mettre d\'accord.');
+    else this.evenement({ t: Date.now(), type: 'info', texte: 'Personne n\'est éliminé.' });
     this.suiteApresMorts = () => this.debutNuit();
     this.passer('verdict', DUREES_FIXES.verdict, () => this.apresMorts());
     this.bus.changement();
@@ -533,7 +550,7 @@ export class Partie {
     this.arreterMinuteur();
     this.phase = 'fin'; this.etape = null; this.vainqueur = v; this.finPhase = 0;
     this.chasseursEnAttente = [];
-    this.bus.annonce('fin_' + v, v === 'village' ? 'Les villageois ont chassé tous les loups. Le village est sauvé !' : 'Les loups-garous ont dévoré le village. La meute l\'emporte !');
+    this.annoncer('fin_' + v, v === 'village' ? 'Les villageois ont chassé tous les loups. Le village est sauvé !' : 'Les loups-garous ont dévoré le village. La meute l\'emporte !');
     this.bus.animation('fin', { vainqueur: v });
     this.bus.fin(this);
     this.bus.changement();
@@ -551,9 +568,11 @@ export class Partie {
     if (type === 'voter') {
       if (this.phase !== 'vote') refuser("Ce n'est pas le moment de voter.");
       if (!moi.vivant) refuser('Les morts ne votent pas.');
-      if (!cible) { this.votes.delete(id); this.bus.changement(); return; }
+      if (!cible) { if (this.votes.delete(id)) this.systeme(`${moi.nom} retire son vote`, 'vote'); this.bus.changement(); return; }
       exigerCibleVivante();
       if (cible === id) refuser('Tu ne peux pas voter contre toi-même.');
+      const avant = this.votes.get(id);
+      if (avant !== cible) this.systeme(`${moi.nom} vote contre ${c!.nom}`, 'vote');
       this.votes.set(id, cible!);
       this.bus.animation('voteVu', { de: id, pour: cible });
       this.verifierEtapeTerminee();
@@ -744,6 +763,8 @@ export class Partie {
         vote: voteVisible ? this.votes.get(j.id) || null : null,
       })),
       journal: this.journal.slice(-8),
+      // Chat public pour OBS : masqué pendant la nuit
+      messages: this.phase === 'nuit' ? [] : this.messages.filter(m => m.canal === 'village').slice(-40),
     };
   }
 
