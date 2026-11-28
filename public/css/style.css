@@ -495,3 +495,16 @@ body.obs.transparent .obs-racine .feu-centre { display: none; }
   .feu-centre { width: 84px; }
   .commandes-voix .etat-voix { display: none; }
 }
+
+/* Choix partie publique / privée */
+.choix-type { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 16px; }
+.choix-type label { cursor: pointer; }
+.choix-type input { position: absolute; opacity: 0; pointer-events: none; }
+.choix-type span { display: grid; gap: 4px; padding: 16px 12px; border-radius: 14px; text-align: center;
+  background: rgba(255,255,255,.04); border: 2px solid rgba(255,255,255,.10); transition: .2s; height: 100%; box-sizing: border-box; }
+.choix-type b { font-family: 'Fredoka', sans-serif; font-size: 1.05rem; color: #fff; }
+.choix-type small { font-size: .78rem; opacity: .7; }
+.choix-type label:hover span { border-color: rgba(255,160,80,.45); }
+.choix-type input:checked + span { border-color: #ff9a3d; background: rgba(255,140,50,.14); box-shadow: 0 0 0 4px rgba(255,140,50,.12); }
+
+.msg.systeme { justify-content: center; text-align: center; font-size: .78rem; font-style: italic; opacity: .65; padding: 2px 0; }
