@@ -1,0 +1,184 @@
+// Vocal intégré en WebRTC. Le serveur décide à chaque phase qui peut parler à qui
+// (salons village / meute / morts) et ne relaie la connexion qu'entre paires autorisées.
+// Chaque client n'envoie son micro qu'aux joueurs que le serveur a autorisés.
+
+const memo = (k, d) => { try { return JSON.parse(localStorage.getItem('lm_' + k)) ?? d; } catch { return d; } };
+const garder = (k, v) => { try { localStorage.setItem('lm_' + k, JSON.stringify(v)); } catch {} };
+
+export class Vocal {
+  constructor(socket, moiId, { onParle, onChange }) {
+    this.socket = socket; this.moi = moiId; this.onParle = onParle; this.onChange = onChange;
+    this.pcs = new Map(); this.audios = new Map(); this.attenteIce = new Map();
+    this.envoyer = []; this.recevoir = []; this.canal = { parler: null, ecouter: [] };
+    this.actif = false; this.flux = null; this.piste = null;
+    this.r = memo('voix', { micOuvert: true, ptt: false, touche: 'KeyV', entree: '', sortie: '', bruit: true, echo: true, general: 1, volumes: {} });
+    this.pttBas = false; this.parleLocal = false; this.niveau = 0;
+    this._handlers = {
+      paires: (p) => this.appliquer(p),
+      signal: (m) => this.signal(m),
+      reinit: ({ id }) => this.fermer(id),
+      remplace: () => this.quitter(true),
+    };
+    socket.on('voix:paires', this._handlers.paires);
+    socket.on('voix:signal', this._handlers.signal);
+    socket.on('voix:reinit', this._handlers.reinit);
+    socket.on('voix:remplace', this._handlers.remplace);
+    this._kd = (e) => { if (this.r.ptt && e.code === this.r.touche && !e.repeat && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) { this.pttBas = true; this.majPiste(); } };
+    this._ku = (e) => { if (e.code === this.r.touche) { this.pttBas = false; this.majPiste(); } };
+    addEventListener('keydown', this._kd); addEventListener('keyup', this._ku);
+  }
+
+  sauver() { garder('voix', this.r); }
+
+  async micro() {
+    this.flux?.getTracks().forEach(t => t.stop());
+    this.flux = await navigator.mediaDevices.getUserMedia({ audio: {
+      deviceId: this.r.entree ? { exact: this.r.entree } : undefined,
+      echoCancellation: this.r.echo, noiseSuppression: this.r.bruit, autoGainControl: true, channelCount: 1,
+    } });
+    this.piste = this.flux.getAudioTracks()[0];
+    this.analyser();
+    for (const id of this.pcs.keys()) this.brancherEnvoi(id);
+    this.majPiste();
+  }
+
+  async rejoindre() {
+    await this.micro(); // le micro d'abord : on n'annonce sa présence qu'une fois prêt
+    this.enCours = true; this.tampon = [];
+    const r = await new Promise(res => this.socket.emit('voix:rejoindre', {}, res));
+    this.enCours = false;
+    if (!r.ok) { this.flux?.getTracks().forEach(t => t.stop()); throw new Error(r.erreur); }
+    this.ice = r.ice;
+    this.actif = true;
+    this.appliquer({ envoyer: this.envoyer, recevoir: this.recevoir, canal: this.canal });
+    for (const m of this.tampon.splice(0)) this.signal(m);
+    this.onChange?.();
+  }
+
+  quitter(remplace = false) {
+    if (!remplace) this.socket.emit('voix:quitter', {});
+    for (const id of [...this.pcs.keys()]) this.fermer(id);
+    this.flux?.getTracks().forEach(t => t.stop());
+    this.flux = null; this.piste = null; this.actif = false;
+    clearInterval(this._boucle); this.ctx?.close().catch(() => {}); this.ctx = null;
+    this.onChange?.();
+  }
+
+  detruire() {
+    if (this.actif) this.quitter();
+    for (const [k, h] of Object.entries(this._handlers)) this.socket.off('voix:' + k, h);
+    removeEventListener('keydown', this._kd); removeEventListener('keyup', this._ku);
+  }
+
+  peutParler() { return !!this.canal.parler; }
+  transmet() { return this.actif && this.peutParler() && this.r.micOuvert && (!this.r.ptt || this.pttBas); }
+  majPiste() {
+    if (this.piste) this.piste.enabled = this.transmet();
+    this.onChange?.();
+  }
+  basculerMicro() { this.r.micOuvert = !this.r.micOuvert; this.sauver(); this.majPiste(); }
+
+  analyser() {
+    clearInterval(this._boucle); this.ctx?.close().catch(() => {});
+    this.ctx = new AudioContext();
+    const src = this.ctx.createMediaStreamSource(this.flux); const an = this.ctx.createAnalyser(); an.fftSize = 512;
+    src.connect(an); const buf = new Float32Array(an.fftSize);
+    let dernierSon = 0;
+    this._boucle = setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      let s = 0; for (const v of buf) s += v * v;
+      this.niveau = Math.min(1, Math.sqrt(s / buf.length) * 6);
+      const maintenant = performance.now();
+      if (this.niveau > 0.12 && this.transmet()) dernierSon = maintenant;
+      const parle = maintenant - dernierSon < 350;
+      if (parle !== this.parleLocal) { this.parleLocal = parle; this.socket.emit('voix:parle', { actif: parle }); this.onParle?.(this.moi, parle); }
+    }, 60);
+  }
+
+  // Le serveur envoie la liste des joueurs à qui j'ai le droit de parler et que j'ai le droit d'entendre.
+  appliquer({ envoyer, recevoir, canal }) {
+    if (canal?.parler !== this.canal?.parler) this.parleLocal = false;
+    this.envoyer = envoyer; this.recevoir = recevoir; this.canal = canal;
+    if (!this.actif) return;
+    const voulus = new Set([...envoyer, ...recevoir]);
+    for (const id of [...this.pcs.keys()]) if (!voulus.has(id)) this.fermer(id);
+    for (const id of voulus) { if (!this.pcs.has(id) && this.moi < id) this.creer(id, true); }
+    for (const id of this.pcs.keys()) this.brancherEnvoi(id);
+    for (const [id, a] of this.audios) a.muted = !recevoir.includes(id);
+    this.majPiste();
+  }
+
+  brancherEnvoi(id) {
+    const pc = this.pcs.get(id); if (!pc) return;
+    const tr = pc.getTransceivers()[0]; if (!tr) return;
+    tr.sender.replaceTrack(this.envoyer.includes(id) ? this.piste : null).catch(() => {});
+  }
+
+  creer(id, initiateur) {
+    const pc = new RTCPeerConnection({ iceServers: this.ice || [] });
+    this.pcs.set(id, pc);
+    if (initiateur) pc.addTransceiver('audio', { direction: 'sendrecv' });
+    pc.onicecandidate = (e) => { if (e.candidate) this.socket.emit('voix:signal', { a: id, data: { candidate: e.candidate } }); };
+    pc.onnegotiationneeded = async () => {
+      if (!initiateur) return;
+      try { await pc.setLocalDescription(await pc.createOffer()); this.socket.emit('voix:signal', { a: id, data: { sdp: pc.localDescription } }); } catch (e) { console.warn(e); }
+    };
+    pc.ontrack = (e) => {
+      let a = this.audios.get(id);
+      if (!a) { a = new Audio(); a.autoplay = true; this.audios.set(id, a); document.body.appendChild(a); a.style.display = 'none'; }
+      a.srcObject = e.streams[0] || new MediaStream([e.track]);
+      a.muted = !this.recevoir.includes(id);
+      this.volume(id);
+      if (this.r.sortie && a.setSinkId) a.setSinkId(this.r.sortie).catch(() => {});
+      a.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' && initiateur) pc.restartIce(); // reconnexion automatique
+    };
+    if (initiateur) this.brancherEnvoi(id);
+    return pc;
+  }
+
+  async signal(m) {
+    if (!this.actif) { if (this.enCours) this.tampon.push(m); return; }
+    const { de, data } = m;
+    let pc = this.pcs.get(de);
+    try {
+      if (data.sdp) {
+        if (!pc) { if (this.moi < de) return; pc = this.creer(de, false); }
+        await pc.setRemoteDescription(data.sdp);
+        if (data.sdp.type === 'offer') {
+          const tr = pc.getTransceivers()[0]; if (tr) tr.direction = 'sendrecv';
+          this.brancherEnvoi(de);
+          await pc.setLocalDescription(await pc.createAnswer());
+          this.socket.emit('voix:signal', { a: de, data: { sdp: pc.localDescription } });
+        }
+        for (const c of this.attenteIce.get(de) || []) await pc.addIceCandidate(c).catch(() => {});
+        this.attenteIce.delete(de);
+      } else if (data.candidate) {
+        if (!pc || !pc.remoteDescription) { this.attenteIce.set(de, [...(this.attenteIce.get(de) || []), data.candidate]); return; }
+        await pc.addIceCandidate(data.candidate).catch(() => {});
+      }
+    } catch (e) { console.warn('[vocal]', e); }
+  }
+
+  fermer(id) {
+    this.pcs.get(id)?.close(); this.pcs.delete(id);
+    const a = this.audios.get(id); if (a) { a.srcObject = null; a.remove(); } this.audios.delete(id);
+    this.attenteIce.delete(id);
+  }
+
+  volume(id, v) {
+    if (v !== undefined) { this.r.volumes[id] = v; this.sauver(); }
+    const a = this.audios.get(id); if (a) a.volume = Math.min(1, (this.r.volumes[id] ?? 1) * this.r.general);
+  }
+  general(v) { this.r.general = v; this.sauver(); for (const id of this.audios.keys()) this.volume(id); }
+  async sortie(deviceId) { this.r.sortie = deviceId; this.sauver(); for (const a of this.audios.values()) a.setSinkId?.(deviceId).catch(() => {}); }
+  async entree(deviceId) { this.r.entree = deviceId; this.sauver(); if (this.actif) await this.micro(); }
+  async options(o) { Object.assign(this.r, o); this.sauver(); if (this.actif && ('bruit' in o || 'echo' in o)) await this.micro(); this.majPiste(); }
+}
+
+export async function peripheriques() {
+  try { const d = await navigator.mediaDevices.enumerateDevices(); return { entrees: d.filter(x => x.kind === 'audioinput'), sorties: d.filter(x => x.kind === 'audiooutput') }; }
+  catch { return { entrees: [], sorties: [] }; }
+}
