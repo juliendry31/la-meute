@@ -1,0 +1,41 @@
+{
+  "name": "la-meute",
+  "version": "0.1.0",
+  "description": "Loups-Garous en ligne : vocal intégré, invitations par lien, mode Streamer",
+  "scripts": {
+    "start": "tsx server/index.ts",
+    "lancer": "node scripts/lancer.mjs",
+    "dev": "tsx watch server/index.ts",
+    "test": "tsx --test tests/*.test.ts",
+    "test:e2e": "node tests/e2e.mjs"
+  },
+  "dependencies": {
+    "@fontsource/alegreya": "^5.3.0",
+    "@fontsource/fredoka": "^5.3.0",
+    "@fontsource/im-fell-english": "^5.3.0",
+    "@fontsource/im-fell-english-sc": "^5.3.0",
+    "@fontsource/nunito": "^5.3.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.4",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "socket.io-client": "^4.8.4",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  }
+}

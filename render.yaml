@@ -1,0 +1,26 @@
+# Déploiement automatique sur Render (bouton New > Blueprint).
+services:
+  - type: web
+    name: la-meute
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/sante
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL        # adresse de la base Neon (postgresql://...)
+        sync: false
+      - key: DISCORD_CLIENT_ID   # facultatif
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: TURN_URL            # facultatif
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
