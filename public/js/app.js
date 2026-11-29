@@ -4,6 +4,7 @@ import { Vocal, peripheriques } from './voix.js';
 import { perso, tete } from './perso.js';
 import { ouvrirGarderobe, apparenceLocale, oublierApparenceLocale } from './editeur-perso.js';
 import { logoDiscord, logoGoogle } from './marques.js';
+import { Place } from './place.js';
 
 // ================= Utilitaires =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -466,7 +467,7 @@ function htmlProfil(d, compact = false) {
       </div>
       <div class="panneau verre">
         <h3>Succès <span class="compte-succes">${obtenus} / ${d.succes.length}</span></h3>
-        <div class="grille-succes">${d.succes.map(s => `<div class="succes ${s.obtenu_le ? 'obtenu' : 'verrou'}" title="${h(s.description)}${s.obtenu_le ? ' · débloqué ' + depuis(s.obtenu_le) : ''}">
+        <div class="grille-succes">${[...d.succes.filter(s => !s.obtenu_le), ...d.succes.filter(s => s.obtenu_le).sort((a, b) => b.obtenu_le - a.obtenu_le)].map(s => `<div class="succes ${s.obtenu_le ? 'obtenu' : 'verrou'}" title="${h(s.description)}${s.obtenu_le ? ' · débloqué ' + depuis(s.obtenu_le) : ''}">
           <span class="ico-succes">${s.obtenu_le ? icoSucces(s) : art.icone('cadenas')}</span><b>${h(s.nom)}</b><small>${h(s.description)}</small></div>`).join('')}</div>
       </div>
       <div class="panneau verre">
@@ -593,6 +594,8 @@ function montrerJeu() {
   for (const sel of ['#b-quitter', '#b-sortir']) $(sel).addEventListener('click', (e) => {
     if (enJeu() && E.vue.moi.statut === 'joueur' && E.vue.moi.vivant && !confirm('Quitter la partie en cours ? Tu seras éliminé.')) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
+  E.place?.detruire();
+  E.place = new Place($('#table'), { surSol: deplacerMoi, moi: () => E.vue?.moi?.id });
   construireCote();
   sons.ambianceFeu(true);
   boucleTemps();
@@ -683,8 +686,9 @@ function majTable(racine = $('#table'), vue = E.vue) {
   const p = vue.partie || vue;
   const moi = vue.moi;
   const n = p.joueurs.length;
+  const place = racine.place; // place 2,5D (absente pour la rangée de l'OBS transparent)
   const taille = n <= 6 ? 156 : n <= 9 ? 138 : n <= 12 ? 120 : 104;
-  const pos = positions(n);
+  const pos = place ? null : positions(n);
   const action = moi && !(masque() && p.phase === 'nuit') ? p.action : null;
   const typeCible = E.selection === 'poison' ? 'poison' : action?.type;
   const cibles = new Set(action && (action.type !== 'sorciere' || E.selection === 'poison') ? action.cibles : []);
@@ -711,8 +715,8 @@ function majTable(racine = $('#table'), vue = E.vue) {
     const yeuxLoup = nuit && j.vivant && voitLoups && j.role === 'loup';
     el.classList.toggle('mort', !j.vivant); el.classList.toggle('absent', !j.connecte); el.classList.toggle('moi', estMoi);
     el.classList.toggle('ciblable', ciblable); el.classList.toggle('choisi', choisi);
-    el.style.left = pos[i].x + '%'; el.style.top = pos[i].y + '%'; el.style.zIndex = String(Math.round(pos[i].y * 10));
-    el.style.setProperty('--taille', taille + 'px'); el.style.setProperty('--couleur-cible', COULEURS_ACTION[typeCible] || '#ffb547');
+    if (!place) { el.style.left = pos[i].x + '%'; el.style.top = pos[i].y + '%'; el.style.zIndex = String(Math.round(pos[i].y * 10)); el.style.setProperty('--taille', taille + 'px'); }
+    el.style.setProperty('--couleur-cible', COULEURS_ACTION[typeCible] || '#ffb547');
     const pe = $('.perso', el);
     const cleApp = JSON.stringify(j.apparence || null);
     if (el.dataset.app === undefined) el.dataset.app = cleApp;
@@ -732,6 +736,18 @@ function majTable(racine = $('#table'), vue = E.vue) {
     if ($('.etiquette-nom', el).dataset.v !== nom) { $('.etiquette-nom', el).innerHTML = nom; $('.etiquette-nom', el).dataset.v = nom; }
   });
   for (const el of racine.querySelectorAll('.joueur')) if (!presents.has(el.dataset.id)) { el.style.opacity = 0; setTimeout(() => el.remove(), 500); }
+  place?.maj(p.joueurs, { phase: p.phase, nuit: nuit ? 1 : p.phase === 'distribution' ? 0.5 : 0 });
+}
+
+// Salon : un clic sur le sol fait marcher mon personnage jusque-là
+let dernierPas = 0, pasEnAttente = null;
+function deplacerMoi(pos) {
+  const v = E.vue; if (!v || v.partie.phase !== 'lobby' || v.moi.statut !== 'joueur' || E.mode !== 'jeu') return;
+  E.place?.allerA(v.moi.id, pos);
+  const envoyer = () => { pasEnAttente = null; dernierPas = Date.now(); emettre('bouger', { x: +pos.x.toFixed(3), z: +pos.z.toFixed(3) }); };
+  clearTimeout(pasEnAttente);
+  const reste = 400 - (Date.now() - dernierPas);
+  if (reste > 0) pasEnAttente = setTimeout(envoyer, reste); else envoyer();
 }
 
 // Bulles au-dessus des personnages : messages du chat et réactions
@@ -1135,9 +1151,13 @@ function sousTitre(t, cle = '') {
   const s = $('#sous-titre') || $('.obs-annonce'); if (!s) return;
   const carte = CARTES_ANNONCE[cle];
   const ico = ICONES_ANNONCE[cle] || (cle.startsWith('fin') ? 'trophee2' : null);
-  s.innerHTML = `<div class="annonce-haut verre ${carte ? 'avec-carte' : ''}">
+  // Rôle qui se réveille : bandeau horizontal centré sous la phase, avec la carte, le nom du rôle et le temps qui reste
+  const tour = carte && cle !== 'distribution';
+  const nomRole = tour ? (E.roles?.[carte]?.nom || '') : '';
+  s.innerHTML = `<div class="annonce-haut verre ${carte ? 'avec-carte' : ''} ${tour ? 'tour-role' : ''}">
     ${carte ? `<div class="carte-annonce">${art.carteRole(carte, '', '', true)}</div>` : ico ? `<div class="ico-annonce">${art.icone(ico)}</div>` : ''}
-    <div class="texte-annonce">${h(t)}</div></div>`;
+    <div class="texte-annonce">${nomRole ? `<div class="role-annonce">${h(nomRole)}</div>` : ''}${h(t)}</div>
+    ${tour ? '<div class="chrono"><svg viewBox="0 0 50 50"><circle class="fond-anneau" cx="25" cy="25" r="21"/><circle class="reste" cx="25" cy="25" r="21" stroke-dasharray="131.95" stroke-dashoffset="0"/></svg><span class="temps"></span></div>' : ''}</div>`;
   s.classList.remove('sortie'); void s.offsetWidth; s.classList.add('visible');
   clearTimeout(minuteurAnnonce);
   // La carte du rôle réveillé reste affichée pendant son tour ; les autres annonces disparaissent après quelques secondes
@@ -1353,6 +1373,7 @@ function pageObs(code, params) {
     <div id="enseigne"></div><div class="obs-annonce sous-titre"></div><div class="obs-chat verre" id="obs-chat" hidden><div class="fil" id="obs-fil"></div></div></div>`;
   const ajuster = () => { $('.obs-racine').style.transform = `scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`; };
   addEventListener('resize', ajuster); ajuster();
+  E.place?.detruire(); E.place = transparent ? null : new Place($('#table'));
   const s = connecterSocket();
   s.on('connect', () => s.emit('obs', { code, cle: params.get('cle') }, (r) => { if (!r?.ok) app.innerHTML = `<p style="color:#fff;padding:20px">${h(r?.erreur || 'Lien OBS invalide')}</p>`; }));
   boucleTemps();

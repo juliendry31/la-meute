@@ -1,0 +1,367 @@
+// Place du village en 2,5D : le décor peint reste en fond ; une caméra virtuelle, calée sur le sol peint,
+// place les personnages (éléments .joueur) en perspective : plus petits au fond, plus grands devant,
+// ombre portée au sol, lumière chaude du feu la nuit. Le feu lui-même est une petite scène Three.js (feu3d.js),
+// remplacée par le feu dessiné si WebGL n'est pas disponible.
+// Coordonnées au sol : 1 = rayon du cercle des joueurs, feu en (0, 0), z vers le spectateur.
+
+export const PLACE = { min: 0.3, max: 1.08 }; // mêmes bornes que le serveur (server/engine/game.ts)
+export const placeCercle = (i, n) => {
+  const a = Math.PI / 2 + ((i + 0.5) / Math.max(1, n)) * Math.PI * 2;
+  return { x: Math.cos(a), z: Math.sin(a) };
+};
+
+const IMG = { w: 2560, h: 1440, sol: 0.655, posY: 0.62 }; // peinture : début du sol (bas des maisons), object-position
+const RATIO_PERSO = 166 / 120;   // hauteur / largeur du dessin (viewBox 0 -16 120 166)
+const PIED = 160 / 120;          // pieds à 160 unités du haut du dessin, rapporté à la largeur
+const VITESSE = 0.8;             // rayons de place par seconde
+const BORDS = { g: 0.235, d: 0.765 }; // partie pavée entre les grands sapins du premier plan (fraction de la largeur peinte)
+const TOUCHES = { ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0] };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+export function webglDispo() {
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
+}
+
+// Ramène un point dans la zone où l'on peut marcher (autour du feu, pas dedans)
+export function borner(x, z) {
+  const r = Math.hypot(x, z);
+  if (r < 1e-6) return { x: 0, z: PLACE.min };
+  const k = clamp(r, PLACE.min, PLACE.max) / r;
+  return { x: x * k, z: z * k };
+}
+
+export class Place {
+  constructor(table, { surSol = null, moi = null } = {}) {
+    this.table = table; this.surSol = surSol; this.moi = moi;
+    this.touches = new Set();
+    this.etats = new Map(); this.n = 0; this.salon = false;
+    this.nuit = 0; this.nuitCible = 0; this.L = null; this.sale = true;
+    table.classList.add('p25');
+    table.place = this;
+    this.feuSvg = table.querySelector('.feu-centre');
+    this.decor = document.querySelector('#fond .decor');
+    this.lumiereDecor = this.decor?.querySelector('.lumiere-feu'); // remplacée par la lueur calée sur le feu
+    if (this.lumiereDecor) this.lumiereDecor.style.display = 'none';
+    this.lueur = document.createElement('div'); this.lueur.className = 'lueur-sol';
+    document.querySelector('#fond')?.append(this.lueur);
+
+    this.recadrer = this.recadrer.bind(this);
+    this.ro = new ResizeObserver(this.recadrer); this.ro.observe(table);
+    addEventListener('resize', this.recadrer);
+    this.surClic = (e) => this.clic(e);
+    table.addEventListener('click', this.surClic);
+    // Déplacement au clavier : flèches, ZQSD (AZERTY) ou WASD (QWERTY), même touches physiques
+    this.surTouche = (e) => {
+      const d = TOUCHES[e.code]; if (!d) return;
+      const cible = e.target;
+      if (cible?.closest?.('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.type === 'keydown') { if (!this.salon || !this.surSol) return; this.touches.add(e.code); e.preventDefault(); }
+      else if (this.touches.delete(e.code) && !this.touches.size && this.salon && this.surSol) {
+        // touches relâchées : on s'arrête là où l'on est
+        const id = typeof this.moi === 'function' ? this.moi() : this.moi; const m = id && this.etats.get(id);
+        if (m) this.surSol(this.borneMarche(m.x, m.z));
+      }
+    };
+    this.surFlou = () => this.touches.clear();
+    addEventListener('keydown', this.surTouche); addEventListener('keyup', this.surTouche); addEventListener('blur', this.surFlou);
+
+    this.dernier = performance.now(); this.t = 0;
+    this.boucle = this.boucle.bind(this);
+    this.raf = requestAnimationFrame(this.boucle);
+    this.chargerFeu();
+  }
+
+  async chargerFeu() {
+    if (!webglDispo()) return;
+    try {
+      const { Feu3D } = await import('./feu3d.js');
+      if (this.detruit) return;
+      this.feu = new Feu3D();
+      this.table.prepend(this.feu.canvas);
+      if (this.feuSvg) this.feuSvg.style.display = 'none';
+      this.sale = true;
+    } catch (e) { console.warn('Feu 3D indisponible, feu dessiné à la place.', e); this.feu = null; }
+  }
+
+  // ---------- Caméra ----------
+  recadrer() { this.sale = true; }
+
+  calculer() {
+    const t = this.table, r = t.getBoundingClientRect();
+    if (!r.width || !r.height || !t.offsetWidth) return null;
+    const W = innerWidth, H = innerHeight;
+    const k = r.width / t.offsetWidth;
+    const n = Math.max(this.n, 5);
+    const zl = r.left, zr = r.right, zt = r.top, zb = r.bottom, zw = r.width, zh = r.height;
+    const fN = n <= 6 ? 1 : n <= 9 ? 0.9 : n <= 12 ? 0.8 : 0.72;
+    let Tf = clamp(Math.min(zh * 0.3, zw * 0.19), 64 * k, 215 * k) * fN; // hauteur d'un perso au premier rang
+    const yf = zb - clamp(zh * 0.06, 22 * k, 42 * k);                      // pieds du premier rang (étiquette dessous)
+    // Décor peint (couverture de l'écran)
+    const S = Math.max(W / IMG.w, H / IMG.h);
+    const haut = (H - IMG.h * S) * IMG.posY, bas = haut + IMG.h * S;
+    const sol0 = haut + IMG.sol * IMG.h * S;
+    const mobile = W <= 820;
+    const rho = mobile ? 0.66 : 0.56; // taille au fond / taille devant
+    let largeur = 0, yb = 0, yh = 0, decor = { dy: 0, s: 1 };
+    for (let essai = 0; essai < 3; essai++) {
+      largeur = Math.min(zw - Tf * 0.95 - 28 * k, Tf * (2.5 + 0.3 * n));
+      // Sol peint assez haut : le cercle s'y pose. Sinon (téléphone), cercle plus rond et peinture remontée.
+      const V = yf - (sol0 + 6) >= largeur * 0.2 ? clamp(yf - (sol0 + 6), largeur * 0.2, largeur * 0.34) : largeur * (mobile ? 0.44 : 0.3);
+      yb = yf - V;
+      // le fond du cercle doit laisser voir les têtes sous le bandeau du haut
+      if (yb - Tf * rho < zt + 6 * k) { Tf = (yb - zt - 6 * k) / rho; continue; }
+      break;
+    }
+    // Sol peint trop bas pour la zone (téléphone) : on remonte (et agrandit) la peinture
+    if (yb < sol0 - 4) {
+      const G = yb - 6;
+      const s = clamp((H - G) / Math.max(1, bas - sol0), 1, 1.2);
+      decor = { dy: G - sol0 * s, s };
+    }
+    yh = (yb - rho * yf) / (1 - rho);
+    const R = PLACE.max;
+    const cx = (zl + zr) / 2;
+    const cam = (lg) => {
+      const a = yf - yh, b = yb - yh;
+      const Zc = R * (a + b) / (a - b);
+      const f = lg * Zc / (2 * R);
+      return { W, H, cx, yh, Zc, f, Hc: a * (Zc - R) / f, hp: Tf * (Zc - R) / f };
+    };
+    let C = cam(largeur);
+    // Le cercle doit tenir en largeur, personnages compris
+    for (let i = 0; i < 2; i++) {
+      let ext = 0;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 24) {
+        const x = Math.cos(a) * R, z = Math.sin(a) * R, Z = C.Zc - z;
+        ext = Math.max(ext, Math.abs(C.f * x / Z) + C.hp * C.f / Z / RATIO_PERSO * 0.62);
+      }
+      const dispo = zw / 2 - 10 * k;
+      if (ext <= dispo) break;
+      largeur *= dispo / ext; C = cam(largeur);
+    }
+    // Partie pavée visible entre les sapins, en coordonnées écran (même calage que la peinture, transformation mobile comprise)
+    const ox0 = (W - IMG.w * S) / 2, ech = (x) => W / 2 + (x - W / 2) * decor.s;
+    const pave = { g: ech(ox0 + BORDS.g * IMG.w * S), d: ech(ox0 + BORDS.d * IMG.w * S) };
+    return { ...C, ox: r.left, oy: r.top, k, decor, mobile, pave };
+  }
+
+  projeter(x, z, y = 0) {
+    const L = this.L, Z = L.Zc - z;
+    return { x: L.cx + L.f * x / Z, y: L.yh + L.f * (L.Hc - y) / Z, s: L.f / Z };
+  }
+
+  // Écran -> sol (null au-dessus de l'horizon)
+  solSous(px, py) {
+    const L = this.L; if (!L || py <= L.yh + 2) return null;
+    const Z = L.f * L.Hc / (py - L.yh);
+    return { x: (px - L.cx) * Z / L.f, z: L.Zc - Z };
+  }
+
+  // Point où l'on peut marcher : autour du feu, sur les pavés, jamais sous les sapins du bord
+  borneMarche(x, z) {
+    let b = borner(x, z); const L = this.L; if (!L?.pave) return b;
+    for (let i = 0; i < 2; i++) {
+      const Z = L.Zc - b.z, sx = L.cx + L.f * b.x / Z;
+      const marge = 0.5 * L.hp * (L.f / Z) / RATIO_PERSO; // demi-largeur du perso à cette profondeur
+      const g = L.pave.g + marge, d = L.pave.d - marge;
+      if (g >= d) break;
+      if (sx < g) b = borner((g - L.cx) * Z / L.f, b.z); else if (sx > d) b = borner((d - L.cx) * Z / L.f, b.z); else break;
+    }
+    return b;
+  }
+
+  // ---------- Joueurs ----------
+  maj(joueurs, { phase, nuit }) {
+    this.salon = phase === 'lobby';
+    this.nuitCible = nuit;
+    if (joueurs.length !== this.n) { this.n = joueurs.length; this.sale = true; }
+    const vus = new Set();
+    joueurs.forEach((j, i) => {
+      vus.add(j.id);
+      const c = this.salon && j.pos ? j.pos : placeCercle(i, joueurs.length);
+      let e = this.etats.get(j.id);
+      const el = this.table.querySelector(`.joueur[data-id="${CSS.escape(j.id)}"]`);
+      if (!e) { e = { x: c.x, z: c.z, tx: c.x, tz: c.z, gauche: false }; this.etats.set(j.id, e); }
+      if (e.el !== el) {
+        e.el = el;
+        if (el && !el.querySelector('.ombre-sol')) el.insertAdjacentHTML('afterbegin', '<div class="ombre-portee"></div><div class="ombre-sol"></div>');
+      }
+      if (!(e.local && performance.now() - e.local < 1500)) { e.tx = c.x; e.tz = c.z; }
+      e.mort = !j.vivant;
+    });
+    for (const id of [...this.etats.keys()]) if (!vus.has(id)) this.etats.delete(id);
+    this.sale = true;
+  }
+
+  // Déplacement immédiat (optimiste) de mon personnage
+  allerA(id, pos) {
+    const e = this.etats.get(id); if (!e) return;
+    e.tx = pos.x; e.tz = pos.z; e.local = performance.now();
+  }
+
+  clic(e) {
+    if (!this.salon || !this.surSol || !this.L || e.target.closest('.joueur')) return;
+    const p = this.solSous(e.clientX, e.clientY); if (!p) return;
+    const b = this.borneMarche(p.x, p.z);
+    const s = this.projeter(b.x, b.z), L = this.L;
+    const rond = document.createElement('div'); rond.className = 'clic-sol';
+    rond.style.left = (s.x - L.ox) / L.k + 'px'; rond.style.top = (s.y - L.oy) / L.k + 'px';
+    rond.style.setProperty('--l', (0.16 * s.s / L.k).toFixed(1) + 'px');
+    rond.style.setProperty('--e', ((s.y - L.yh) / L.f).toFixed(3));
+    rond.style.zIndex = '99';
+    this.table.append(rond); setTimeout(() => rond.remove(), 700);
+    this.surSol(b);
+  }
+
+  // Avance d'un pas ; contourne le feu au lieu de le traverser
+  marcher(e, dt) {
+    const dx = e.tx - e.x, dz = e.tz - e.z, d = Math.hypot(dx, dz);
+    if (d < 0.003) { e.x = e.tx; e.z = e.tz; return false; }
+    const pas = Math.min(d, VITESSE * dt);
+    let ux = dx / d, uz = dz / d;
+    let nx = e.x + ux * pas, nz = e.z + uz * pas;
+    const rmin = PLACE.min * 0.98;
+    if (Math.hypot(nx, nz) < rmin && Math.hypot(e.tx, e.tz) >= rmin) {
+      const r0 = Math.hypot(e.x, e.z) || 1e-3;
+      let tx = -e.z / r0, tz = e.x / r0; // tangente
+      if (tx * ux + tz * uz < 0) { tx = -tx; tz = -tz; }
+      nx = e.x + tx * pas; nz = e.z + tz * pas;
+      const r1 = Math.hypot(nx, nz); if (r1 < rmin) { nx *= rmin / r1; nz *= rmin / r1; }
+      ux = tx; uz = tz;
+    }
+    // sens de marche à l'écran : on se retourne vers la gauche ou la droite
+    const avant = this.projeter(e.x, e.z), apres = this.projeter(nx, nz);
+    const ex = apres.x - avant.x, ey = apres.y - avant.y;
+    if (Math.abs(ex) > Math.abs(ey) * 0.35 && Math.abs(ex) > 0.05) e.gauche = ex < 0;
+    e.x = nx; e.z = nz;
+    return true;
+  }
+
+  poser(e) {
+    const el = e.el, L = this.L; if (!el || !L) return;
+    const p = this.projeter(e.x, e.z);
+    const h = L.hp * p.s, w = h / RATIO_PERSO;
+    el.style.left = ((p.x - L.ox) / L.k).toFixed(1) + 'px';
+    el.style.top = ((p.y - L.oy) / L.k).toFixed(1) + 'px';
+    el.style.zIndex = String(100 + Math.round(p.y - L.oy));
+    el.style.setProperty('--taille', (w / L.k).toFixed(1) + 'px');
+    const ecrase = (p.y - L.yh) / L.f;
+    el.style.setProperty('--ecrase', ecrase.toFixed(3));
+    // Ombre portée : vers l'avant-droite le jour (soleil peint à gauche), à l'opposé du feu la nuit
+    const n = this.nuit, r = Math.hypot(e.x, e.z) || 1;
+    const jx = 0.85, jz = 0.32, nx = e.x / r, nz = e.z / r;
+    let dx = jx * (1 - n) + nx * n, dz = jz * (1 - n) + nz * n;
+    const dn = Math.hypot(dx, dz) || 1; dx /= dn; dz /= dn;
+    const long = L.hp * (0.42 * (1 - n) + (0.35 + 0.55 * r) * n);
+    const bout = this.projeter(e.x + dx * long, e.z + dz * long);
+    const lg = 0.3 * L.hp / RATIO_PERSO;
+    const cote = this.projeter(e.x - dz * lg, e.z + dx * lg);
+    const vx = bout.x - p.x, vy = bout.y - p.y;
+    el.style.setProperty('--ombre-l', (Math.hypot(vx, vy) / L.k).toFixed(1) + 'px');
+    el.style.setProperty('--ombre-e', (2 * Math.hypot(cote.x - p.x, cote.y - p.y) / L.k).toFixed(1) + 'px');
+    el.style.setProperty('--ombre-a', Math.atan2(vy, vx).toFixed(3) + 'rad');
+    el.style.setProperty('--ombre-o', (0.5 - n * 0.1).toFixed(2));
+    // Lumière : chaude près du feu (surtout la nuit), un peu de brume sur les rangs du fond
+    const ch = clamp(1.25 - r * 0.85, 0, 1);
+    const fond = clamp((e.z + 1) / 2, 0, 1); // 0 au fond, 1 devant
+    const lum = (1 - n) * (0.93 + 0.07 * fond) + n * (0.58 + 0.42 * ch);
+    const sep = (1 - n) * 0.07 * ch + n * 0.32 * ch;
+    const sat = (1 - n) * (0.9 + 0.1 * fond) + n * (0.95 + 0.2 * ch);
+    el.style.setProperty('--eclairage', `brightness(${lum.toFixed(3)}) sepia(${sep.toFixed(3)}) saturate(${sat.toFixed(3)})`);
+    el.classList.toggle('vers-gauche', !!e.gauche);
+  }
+
+  cadrerFeu() {
+    const L = this.L;
+    const p0 = this.projeter(0, 0);
+    const e = clamp(L.hp / 0.3, 0.75, 1.35);
+    this.echelleFeu = e;
+    // Lueur sur le sol peint (dans #fond, mélangée au décor)
+    const rx = 1.35 * p0.s, ry = rx * (p0.y - L.yh) / L.f;
+    Object.assign(this.lueur.style, { left: p0.x + 'px', top: p0.y + 'px', width: 2 * rx + 'px', height: 2 * ry + 'px' });
+    const z = String(100 + Math.round(p0.y - L.oy));
+    if (this.feu) {
+      // Boîte écran englobant foyer, flammes, braises et fumée
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [x, y, zz] of [[-0.6, 0, -0.4], [0.6, 0, -0.4], [-0.6, 0, 0.4], [0.6, 0, 0.4], [-0.6, 1.5, 0], [0.6, 1.5, 0]]) {
+        const q = this.projeter(x * e, zz * e, y * e);
+        x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+      }
+      const boite = { x: Math.floor(x0), y: Math.floor(y0), w: Math.ceil(x1 - x0), h: Math.ceil(y1 - y0) };
+      this.feu.cadrer(L, boite, Math.min(devicePixelRatio || 1, 1.5), e);
+      Object.assign(this.feu.canvas.style, {
+        left: (boite.x - L.ox) / L.k + 'px', top: (boite.y - L.oy) / L.k + 'px',
+        width: boite.w / L.k + 'px', height: boite.h / L.k + 'px', zIndex: z,
+      });
+    } else if (this.feuSvg) {
+      Object.assign(this.feuSvg.style, {
+        left: (p0.x - L.ox) / L.k + 'px', top: (p0.y - L.oy) / L.k + 'px', width: (0.62 * e * p0.s / L.k) + 'px', zIndex: z,
+      });
+    }
+  }
+
+  boucle(now) {
+    if (this.detruit) return;
+    if (!this.table.isConnected) { this.detruire(); return; }
+    this.raf = requestAnimationFrame(this.boucle);
+    if (document.hidden) { this.dernier = now; return; }
+    const dt = Math.min(0.25, Math.max(0, (now - this.dernier) / 1000)); this.dernier = now; this.t += dt;
+    const avantNuit = this.nuit;
+    this.nuit += (this.nuitCible - this.nuit) * Math.min(1, dt * 0.9);
+    if (Math.abs(this.nuit - this.nuitCible) < 0.002) this.nuit = this.nuitCible;
+    const lumiereChange = Math.abs(this.nuit - avantNuit) > 0.0005;
+    if (this.sale) {
+      const L = this.calculer();
+      if (L) {
+        this.L = L; this.sale = false;
+        if (this.decor?.isConnected) {
+          const decale = L.decor.s !== 1 || !!L.decor.dy;
+          this.decor.style.transform = decale ? `translateY(${L.decor.dy.toFixed(1)}px) scale(${L.decor.s.toFixed(4)})` : '';
+          this.decor.classList.toggle('decale', decale);
+        }
+        this.cadrerFeu();
+        for (const e of this.etats.values()) this.poser(e);
+      }
+    }
+    if (!this.L) return;
+    this.clavier(dt);
+    for (const e of this.etats.values()) {
+      const bouge = this.marcher(e, dt);
+      if (bouge || lumiereChange) this.poser(e);
+      if (e.el) {
+        e.el.classList.toggle('marche', bouge);
+        if (!bouge && !this.salon && e.gauche) { e.gauche = false; this.poser(e); } // en partie, tout le monde regarde le feu
+      }
+    }
+    this.lueur.style.opacity = (0.28 + this.nuit * 0.72).toFixed(3);
+    this.feu?.rendre(this.t, dt, this.nuit);
+  }
+
+  // Avance mon personnage tant qu'une touche de direction est enfoncée (haut = vers le fond de la place)
+  clavier(dt) {
+    if (!this.touches.size || !this.salon || !this.surSol) return;
+    const id = typeof this.moi === 'function' ? this.moi() : this.moi;
+    const e = id && this.etats.get(id); if (!e) return;
+    let dx = 0, dz = 0;
+    for (const c of this.touches) { dx += TOUCHES[c][0]; dz += TOUCHES[c][1]; }
+    const n = Math.hypot(dx, dz); if (!n) return;
+    const pas = VITESSE * 0.32; // un peu d'avance sur la position actuelle : la marche reste continue
+    const b = this.borneMarche(e.x + dx / n * pas, e.z + dz / n * pas);
+    this.surSol(b);
+  }
+
+  detruire() {
+    if (this.detruit) return;
+    this.detruit = true;
+    cancelAnimationFrame(this.raf);
+    this.ro.disconnect();
+    removeEventListener('resize', this.recadrer);
+    this.table.removeEventListener('click', this.surClic);
+    removeEventListener('keydown', this.surTouche); removeEventListener('keyup', this.surTouche); removeEventListener('blur', this.surFlou);
+    this.feu?.detruire();
+    this.lueur.remove();
+    if (this.decor) { this.decor.style.transform = ''; this.decor.classList.remove('decale'); }
+    if (this.lumiereDecor) this.lumiereDecor.style.display = '';
+    if (this.table.place === this) delete this.table.place;
+  }
+}

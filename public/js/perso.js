@@ -311,7 +311,7 @@ export function perso(id, apparence) {
 
 // Petite tête seule (listes, chat, file d'attente)
 export function tete(id, apparence) {
-  return perso(id, apparence).replace('viewBox="0 -16 120 166"', 'viewBox="20 -15 80 80"').replace('class="perso-svg', 'class="perso-svg perso-tete');
+  return perso(id, apparence).replace('viewBox="0 -16 120 166"', 'viewBox="23 8 74 74"').replace('class="perso-svg', 'class="perso-svg perso-tete');
 }
 
 export { CATEGORIES, PAR_CATEGORIE };
