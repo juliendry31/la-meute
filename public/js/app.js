@@ -973,7 +973,7 @@ function brancherInfobulleRoles() {
     if (el === cible) return; cible = el;
     if (!el) { b.hidden = true; return; }
     const x = el.dataset.roleInfo, d = E.roles?.[x]; if (!d) { b.hidden = true; return; }
-    b.innerHTML = `<div class="tete-info"><span class="ico-role role-${x}">${art.sigil(x)}</span><div><b>${h(d.nom)}</b><small class="camp-${d.camp}">${d.camp === 'loups' ? 'Camp des loups' : 'Camp du village'}</small></div></div>
+    b.innerHTML = `<div class="tete-info"><span class="ico-role role-${x}">${art.sigil(x)}</span><div><b>${h(d.nom)}</b><small class="camp-${d.camp}">${d.camp === 'loups' ? 'Camp des loups' : d.camp === 'solo' ? 'Joue seul' : 'Camp du village'}</small></div></div>
       <p>${h(d.pouvoir)}</p><p class="victoire">${h(d.victoire)}</p>`;
     b.hidden = false; placer(el);
   });
@@ -992,7 +992,9 @@ function majRassemblement() {
   if (focus?.id === 'mdp' || focus?.classList?.contains('saisie-duree')) return; // ne pas interrompre une saisie
   if (E.maintien) return; // un bouton + / − est maintenu : on ne redessine pas
   const lien = `${location.origin}/join/${p.lien || ''}`;
-  const roles = ['loup', 'voyante', 'sorciere', 'chasseur', 'salvateur', 'cupidon', 'petitefille', 'corbeau', 'ancien', 'idiot', 'voleur', 'loupnoir', 'flute'];
+  // Ordre d'affichage : les loups, puis les rôles classiques du jeu, puis les rôles plus poussés, et les villageois en dernier
+  const GROUPES_ROLES = [['Loups', ['loup', 'loupnoir']], ['Rôles classiques', ['voyante', 'sorciere', 'chasseur', 'cupidon', 'petitefille', 'voleur']], ['Rôles avancés', ['salvateur', 'ancien', 'idiot', 'corbeau', 'flute']]];
+  const roles = GROUPES_ROLES.flatMap(([, l]) => l);
   const nbRoles = roles.reduce((s, x) => s + (r.composition[x] || 0), 0);
   const places = Math.max(5, p.joueurs.length);
   const nbVillageois = Math.max(0, places - nbRoles);
@@ -1031,7 +1033,7 @@ function majRassemblement() {
 
   const pageRoles = `
     ${inter('compoAuto', 'Composition automatique', r.compoAuto, 'Se coupe dès que tu modifies un rôle')}
-    <div class="grille-roles">${roles.map(x => tuile(x, r.composition[x] || 0)).join('')}${tuile('villageois', nbVillageois, true)}</div>
+    <div class="grille-roles">${GROUPES_ROLES.map(([titre, l]) => `<div class="titre-groupe-roles">${titre}</div>${l.map(x => tuile(x, r.composition[x] || 0)).join('')}`).join('')}<div class="titre-groupe-roles">Villageois</div>${tuile('villageois', nbVillageois, true)}</div>
     ${tropDeRoles ? `<p class="alerte-compo">${nbRoles} rôles pour ${places} joueurs : retire un rôle ou attends d'autres joueurs.</p>` : ''}
     <div class="ligne-reglage"><span>Joueurs maximum</span>${stepper('maxJoueurs', r.maxJoueurs)}</div>`;
   const pageRegles = `
