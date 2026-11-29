@@ -1060,3 +1060,191 @@ body.nuit #fond { background: linear-gradient(180deg, #060d18 40%, #10151c 70%, 
 .leger .joueur .perso { filter: none; transition: none; }
 .leger .joueur:hover .perso, .leger .joueur.ciblable:hover .perso { transform: none; }
 .leger .table.p25 .joueur .ombre-portee { display: none; }
+
+/* ===== Chat moins long (ordinateur) : il commence plus bas ===== */
+@media (min-width: 821px) { .jeu .cote { top: auto; height: min(560px, calc(100vh - 220px)); } }
+
+/* ===== Téléphone : plus de place pour le village, chat plus court ===== */
+@media (max-width: 820px) {
+  .jeu .cote { height: 25vh; }
+  .jeu .table { top: 132px; bottom: calc(25vh + 14px); }
+  .jeu .bas-gauche { bottom: calc(25vh + 14px); }
+  .jeu .ma-carte { width: 46px; }
+}
+
+/* ===== Place 2,5D : le perso garde sa taille, même avec un long pseudo ; seuls les pixels dessinés captent le clic ===== */
+.table.p25 .joueur { grid-template-columns: var(--taille); pointer-events: none; }
+.table.p25 .joueur .perso { width: var(--taille); }
+.table.p25 .joueur .etiquette-nom { justify-self: center; width: max-content; }
+.table.p25 .joueur .perso-svg, .table.p25 .joueur .perso-svg * { pointer-events: visiblePainted; }
+.table.p25 .joueur .etiquette-nom, .table.p25 .joueur .jetons, .table.p25 .joueur .pastilles, .table.p25 .joueur .cible-marque, .table.p25 .joueur .bulle-reaction { pointer-events: auto; }
+/* la barre du bas à gauche ne bloque pas les clics sur les joueurs derrière elle (sauf sur ses boutons et la carte) */
+.bas-gauche { pointer-events: none; } .bas-gauche > * { pointer-events: auto; }
+
+/* ===== Téléphone à l'horizontale (écran bas) : tout est compact pour laisser la place au village ===== */
+@media (max-height: 520px) and (min-width: 600px) {
+  .hud-phase { padding: 5px 10px 5px 6px; gap: 8px; top: 8px; min-width: 0; }
+  .hud-phase .icone-phase { width: 32px; height: 32px; border-radius: 10px; }
+  .hud-phase .phase { font-size: 15px; } .hud-phase .sous { font-size: 11px; }
+  .chrono { width: 34px; height: 34px; } .chrono .temps { font-size: 12px; }
+  .jeu .sous-titre { top: 58px; left: 8px; right: auto; transform: none; max-width: min(420px, 48vw); padding: 6px 10px; }
+  .jeu .annonce-haut .carte-annonce { width: 30px; }
+  .jeu .annonce-haut .texte-annonce, .jeu .sous-titre .texte-annonce { font-size: 12px; line-height: 1.25; }
+  .jeu .annonce-haut .chrono { display: none; }
+  .jeu .cote { top: 58px; bottom: 8px; height: auto; width: min(250px, 30vw); right: 8px; }
+  .jeu .table { top: 58px; bottom: 34px; right: calc(min(250px, 30vw) + 14px); left: 0; }
+  .jeu .bas-gauche { left: 8px; bottom: 8px; }
+  .jeu .ma-carte { width: 44px; }
+  .jeu .consigne { bottom: 6px; padding: 5px 12px; } .jeu .consigne .texte { font-size: 12px; } .jeu .consigne .detail { display: none; }
+  .jeu .bouton-pret { padding: 8px 14px; font-size: 14px; }
+}
+
+/* ===== Boutons du haut lisibles même de jour : fond sombre ===== */
+.barre-haut .btn-ico { background: rgba(12, 14, 30, .78); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.16); }
+.barre-haut .btn-ico:hover { background: rgba(30, 34, 64, .92); }
+.barre-haut .btn-ico svg { width: 22px; height: 22px; }
+
+/* ===== Chat redessiné ===== */
+.jeu .cote { border-radius: 20px; background: linear-gradient(180deg, rgba(16, 18, 38, .94), rgba(11, 13, 28, .96)); box-shadow: 0 18px 50px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.08); }
+.jeu .cote .carnet { background: none; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 0; }
+.jeu .onglets { margin: 10px 10px 0; padding: 4px; gap: 4px; border-radius: 14px; background: rgba(0, 0, 0, .35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.jeu .onglets button { flex: 1; justify-content: center; padding: 7px 10px; border-radius: 10px; color: #b9bede; font-family: var(--titre); font-weight: 600; font-size: 14px; }
+.jeu .onglets button.actif { background: linear-gradient(180deg, #ffb547, #ff8a3d); color: #2a1206; box-shadow: 0 4px 12px rgba(255, 138, 61, .35); }
+.jeu .onglets button[data-o="loups"].actif { background: linear-gradient(180deg, #ff6b78, #d93a4b); color: #fff; box-shadow: 0 4px 12px rgba(217, 58, 75, .4); }
+.jeu .onglets button[data-o="morts"].actif { background: linear-gradient(180deg, #9fb0ff, #6f7fd8); color: #10142e; box-shadow: 0 4px 12px rgba(111, 127, 216, .4); }
+.jeu .fil { padding: 12px 12px 8px; gap: 6px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; }
+.jeu .msg { font-size: 14.5px; gap: 9px; }
+.jeu .msg .avatar { width: 30px; height: 30px; margin-top: 1px; flex: none; }
+.jeu .msg .bulle { padding: 7px 12px 8px; border-radius: 4px 16px 16px 16px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); color: #e8eaf8; max-width: 100%; }
+.jeu .msg .bulle b { color: #ffc976; font-size: 12.5px; letter-spacing: .01em; margin-bottom: 2px; }
+.jeu .msg.loups .bulle { background: rgba(255, 77, 94, .14); box-shadow: inset 0 0 0 1px rgba(255, 77, 94, .22); } .jeu .msg.loups .bulle b { color: #ff8f9a; }
+.jeu .msg.morts .bulle { background: rgba(150, 170, 255, .1); box-shadow: inset 0 0 0 1px rgba(150, 170, 255, .16); } .jeu .msg.morts .bulle b { color: #aab8ff; }
+.jeu .msg.systeme { justify-content: flex-start; gap: 9px; padding: 7px 10px; border-radius: 10px; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.035); border-left: 3px solid rgba(255,255,255,.18); color: #c4c8e4; }
+.jeu .msg.systeme svg { width: 15px; height: 15px; opacity: .9; }
+.jeu .msg.systeme.annonce { background: linear-gradient(90deg, rgba(255, 170, 70, .13), rgba(255, 170, 70, .03)); border-left-color: #ffb547; color: #ffe0b8; }
+.jeu .msg.systeme.mort { background: linear-gradient(90deg, rgba(255, 77, 94, .16), rgba(255, 77, 94, .03)); border-left-color: #ff4d5e; color: #ffc2c8; }
+.jeu .msg.systeme.vote { background: linear-gradient(90deg, rgba(120, 170, 255, .13), rgba(120, 170, 255, .03)); border-left-color: #78aaff; color: #cfe0ff; font-weight: 500; }
+.jeu .msg.systeme.pret { background: none; border-left: 0; padding: 0 4px; font-size: 12px; font-weight: 500; font-style: italic; color: #8fdcb2; opacity: .8; }
+.jeu .msg.systeme.pret svg { width: 12px; height: 12px; }
+.jeu .msg.systeme.arrivee { background: none; border-left: 0; padding: 0 4px; font-size: 12px; font-weight: 500; font-style: italic; color: #9a9fbf; opacity: .85; }
+.jeu .msg.secret { gap: 9px; padding: 8px 11px; border-radius: 10px; background: linear-gradient(90deg, rgba(139, 108, 255, .2), rgba(139, 108, 255, .05)); border-left: 3px solid #9b7dff; color: #e1d8ff; font-size: 13.5px; font-weight: 600; }
+.jeu .saisie { margin: 0 10px 10px; padding: 6px; border: 0; border-radius: 14px; background: rgba(0,0,0,.32); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); }
+.jeu .saisie input { background: transparent; border: 0; box-shadow: none; padding: 8px 10px; font-size: 14.5px; }
+.jeu .saisie input:focus { outline: none; }
+.jeu .saisie .btn.mini { border-radius: 10px; }
+.jeu .saisie.canal { margin: -4px 12px 8px; padding: 0; background: none; box-shadow: none; }
+.jeu .fil .vide { margin: auto; color: #7d82a6; font-size: 13px; font-style: italic; }
+
+/* ===== Carte du joueur (rôle connu) à côté de lui ===== */
+.joueur .carte-j { position: absolute; left: calc(50% + var(--taille) * .3); top: calc(var(--taille) * .25); z-index: 3; pointer-events: none; }
+.joueur .carte-joueur { display: block; width: clamp(24px, calc(var(--taille) * .42), 46px); aspect-ratio: 2 / 3; border-radius: 4px; overflow: hidden; transform: rotate(8deg);
+  box-shadow: 0 4px 10px rgba(0,0,0,.55), 0 0 0 1.5px rgba(255, 214, 150, .8); animation: carte-pose .5s cubic-bezier(.2,1.5,.4,1) both; }
+.joueur .carte-joueur .carte-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+@keyframes carte-pose { from { transform: rotate(8deg) scale(0); } }
+.joueur .pastille[class*="role-"] { display: none; }
+
+/* ===== Votes : compteur plus joli et « vote pour … » sous le votant ===== */
+.joueur .jetons .compte { gap: 4px; display: inline-flex; align-items: center; height: 28px; padding: 0 10px 0 7px; border-radius: 14px; font-size: 15px;
+  background: linear-gradient(180deg, #ff6b78, #e0364a); box-shadow: 0 6px 16px rgba(224, 54, 74, .5), 0 0 0 2px rgba(255,255,255,.95); }
+.joueur .jetons .compte svg { width: 15px; height: 15px; }
+.joueur .jetons .compte small { font-family: var(--corps, inherit); font-size: 11px; font-weight: 700; opacity: .9; }
+.joueur .jetons .compte.loup { padding: 0 10px; }
+.joueur .vote-pour { position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%); z-index: 3; white-space: nowrap; pointer-events: none; }
+.joueur .vote-pour .pour { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px 2px 6px; border-radius: 10px; font-size: 11.5px; font-weight: 700;
+  background: rgba(120, 170, 255, .92); color: #0d1430; box-shadow: 0 3px 10px rgba(0,0,0,.4); animation: pose .35s cubic-bezier(.2,1.8,.4,1) both; }
+.joueur .vote-pour .pour svg { width: 12px; height: 12px; }
+.joueur .vote-pour .pour b { max-width: 90px; overflow: hidden; text-overflow: ellipsis; font-weight: 800; }
+
+/* ===== Morts bien distincts des vivants ===== */
+.table.p25 .joueur.mort .perso { opacity: .5; filter: grayscale(1) brightness(.85) !important; }
+.joueur.mort .etiquette-nom { background: rgba(40, 10, 16, .85); border-color: rgba(255, 77, 94, .5); color: #ff9aa5; }
+.joueur.mort .etiquette-nom::before { content: '✝'; margin-right: 2px; color: #ff6b78; }
+.infobulle-role .qui-info { font-family: var(--titre); font-size: 12px; font-weight: 600; color: #ffc976; margin-bottom: 6px; text-transform: uppercase; letter-spacing: .04em; }
+/* Cartes à la place des icônes de rôle (profil, fiches) */
+.ico-role.carte-ico { width: 30px; height: 45px; padding: 0; background: none !important; border-radius: 4px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,.45); display: inline-block; flex: none; }
+.ico-role.carte-ico .mini-carte { display: block; width: 100%; height: 100%; }
+.camp-carte { display: inline-block; width: 18px; height: 27px; border-radius: 3px; overflow: hidden; vertical-align: middle; margin-right: 4px; }
+.role-carte-ligne { display: flex; align-items: center; gap: 8px; }
+.role-carte-ligne .mini-carte { display: inline-block; width: 26px; height: 39px; border-radius: 3px; overflow: hidden; }
+
+/* ===== Mort : la carte arrive de dos sous le joueur et se retourne ===== */
+.annonce-mort { animation: mort-entree .5s cubic-bezier(.2,1.4,.4,1) both; top: 14%; gap: 10px; padding: 24px 44px 22px; }
+.annonce-mort.sortie, .happening.sortie { animation: fondu-sortie .35s ease both; }
+@keyframes mort-entree { from { opacity: 0; transform: translateX(-50%) scale(.85); } }
+@keyframes fondu-sortie { to { opacity: 0; } }
+.annonce-mort .perso { width: 110px; }
+.annonce-mort .txt { font-size: 28px; }
+.carte-flip { width: 132px; aspect-ratio: 2 / 3; perspective: 900px; filter: drop-shadow(0 14px 30px rgba(0,0,0,.7)); animation: carte-arrive .6s cubic-bezier(.2,1.4,.4,1) calc(var(--delai) - .55s) both; }
+.carte-flip .interieur { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; animation: retourne-carte 1s cubic-bezier(.5,0,.2,1) var(--delai) both; }
+@keyframes retourne-carte { 0% { transform: rotateY(0); } 50% { transform: rotateY(90deg) scale(1.12); } 100% { transform: rotateY(180deg); } }
+.carte-flip .dos, .carte-flip .face { position: absolute; inset: 0; backface-visibility: hidden; border-radius: 8px; overflow: hidden; }
+.carte-flip .face { transform: rotateY(180deg); box-shadow: 0 0 34px rgba(255, 180, 90, .55); }
+.carte-flip .carte-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+@keyframes carte-arrive { from { opacity: 0; transform: translateY(40px) rotate(-8deg) scale(.7); } }
+.nom-role { animation: nom-role .5s cubic-bezier(.2,1.6,.4,1) var(--delai) both; }
+@keyframes nom-role { from { opacity: 0; transform: scale(.6); } }
+.annonce-mort .role.nom-role { font-family: var(--titre); font-size: 18px; padding: 6px 18px; background: linear-gradient(180deg, #ffb547, #ff8a3d); color: #2a1206; }
+
+/* ===== Happening du chasseur ===== */
+.happening { position: fixed; inset: 0; z-index: 37; display: grid; place-items: center; align-content: center; gap: 22px; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, rgba(30, 8, 12, .78), rgba(4, 2, 8, .9)); animation: fondu .4s ease both; }
+.bandeau-happening { font-family: var(--titre); font-weight: 700; font-size: clamp(30px, 5vw, 56px); letter-spacing: .02em; color: #ffd18a; text-shadow: 0 4px 24px rgba(255, 120, 40, .6), 0 2px 0 #3a1a08;
+  animation: bandeau-h 1s cubic-bezier(.2,1.6,.4,1) both; }
+@keyframes bandeau-h { from { opacity: 0; transform: scale(1.8); letter-spacing: .3em; } }
+.scene-happening { display: grid; grid-template-columns: 1fr minmax(80px, 26vw) 1fr; align-items: center; gap: 10px; width: min(900px, 96vw); }
+.cote-h { display: grid; justify-items: center; gap: 8px; }
+.cote-h b { font-family: var(--titre); font-size: 20px; }
+.cote-h .perso { width: clamp(70px, 10vw, 110px); }
+.cote-h.gauche { animation: entre-gauche .6s cubic-bezier(.2,1.3,.4,1) .2s both; }
+.cote-h.droite { animation: entre-droite .6s cubic-bezier(.2,1.3,.4,1) .5s both; }
+.cote-h.droite .perso { animation: touche .5s ease 1.35s both; }
+@keyframes entre-gauche { from { opacity: 0; transform: translateX(-120px); } }
+@keyframes entre-droite { from { opacity: 0; transform: translateX(120px); } }
+@keyframes touche { 30% { transform: translateX(14px) rotate(8deg); filter: brightness(2) saturate(0); } 100% { transform: none; } }
+.carte-h { width: clamp(70px, 9vw, 110px); aspect-ratio: 2/3; border-radius: 8px; overflow: hidden; box-shadow: 0 0 30px rgba(255, 180, 90, .5); transform: rotate(-6deg); }
+.carte-h .carte-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.happening .carte-flip { width: clamp(80px, 10vw, 120px); }
+.tir { position: relative; height: 40px; }
+.tir .balle { position: absolute; top: 50%; left: 0; width: 34px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, transparent, #ffe9a8 40%, #fff); box-shadow: 0 0 14px #ffcf6b;
+  transform: translateY(-50%); opacity: 0; animation: balle .35s linear 1s both; }
+@keyframes balle { 0% { opacity: 1; left: 0; } 100% { opacity: 1; left: calc(100% - 34px); } }
+.tir .eclat { position: absolute; left: -6px; top: 50%; width: 46px; height: 46px; border-radius: 50%; transform: translate(-50%, -50%) scale(0);
+  background: radial-gradient(circle, #fff, #ffd36b 35%, rgba(255, 120, 30, .6) 60%, transparent 70%); animation: eclat .3s ease-out .95s both; }
+@keyframes eclat { 40% { transform: translate(-50%, -50%) scale(1.3); opacity: 1; } 100% { transform: translate(-50%, -50%) scale(.2); opacity: 0; } }
+.eclair-blanc { position: fixed; inset: 0; z-index: 38; background: #fff; pointer-events: none; animation: eclair-b .6s ease-out both; }
+@keyframes eclair-b { from { opacity: .55; } to { opacity: 0; } }
+.cote-h .nom-role { font-style: normal; font-family: var(--titre); font-size: 16px; padding: 4px 14px; border-radius: 16px; background: linear-gradient(180deg, #ffb547, #ff8a3d); color: #2a1206; }
+.leger .happening, .leger .annonce-mort { backdrop-filter: none; }
+
+/* ===== Fin de partie : la carte de chaque joueur ===== */
+.fin .equipe { gap: 12px 14px; }
+.fin .equipe .qui { width: 100px; position: relative; }
+.fin .equipe .qui .perso { width: 64px; }
+.fin .equipe .qui .carte-fin { position: absolute; top: 10px; right: 2px; width: 40px; aspect-ratio: 2/3; border-radius: 5px; overflow: hidden; transform: rotate(9deg);
+  box-shadow: 0 6px 14px rgba(0,0,0,.6), 0 0 0 1.5px rgba(255, 214, 150, .85); animation: carte-pose .5s cubic-bezier(.2,1.5,.4,1) both; }
+.fin .equipe .qui .carte-fin .carte-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fin .equipe .qui.mort .perso { opacity: .55; filter: grayscale(1); }
+.fin .equipe .qui.mort .nom-fin { text-decoration: line-through; opacity: .75; }
+.fin .retour-salon { font-size: 14px; color: var(--texte-2); margin-bottom: 4px; }
+.fin .retour-salon b { color: #ffc976; font-size: 16px; }
+
+/* ===== Bandeau de phase et annonce du haut : look plus moderne ===== */
+.jeu .hud-phase { padding: 8px 12px 8px 8px; gap: 12px; border-radius: 999px; background: linear-gradient(180deg, rgba(22, 24, 48, .92), rgba(12, 13, 30, .94));
+  border: 1px solid rgba(255,255,255,.10); box-shadow: 0 14px 40px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08); backdrop-filter: blur(10px); }
+.jeu .hud-phase .icone-phase { border-radius: 50%; width: 44px; height: 44px; }
+.jeu .hud-phase .phase { font-size: 19px; letter-spacing: .01em; }
+.jeu .hud-phase .sous { font-size: 13px; color: #b7bcdc; }
+.jeu .hud-phase.jour { box-shadow: 0 14px 40px rgba(0,0,0,.45), 0 0 0 1px rgba(255, 190, 80, .25), inset 0 1px 0 rgba(255,255,255,.08); }
+.jeu .hud-phase.nuit { box-shadow: 0 14px 40px rgba(0,0,0,.45), 0 0 0 1px rgba(139, 108, 255, .3), inset 0 1px 0 rgba(255,255,255,.08); }
+.jeu .hud-phase.vote { box-shadow: 0 14px 40px rgba(0,0,0,.45), 0 0 0 1px rgba(255, 77, 94, .3), inset 0 1px 0 rgba(255,255,255,.08); }
+.annonce-haut { position: relative; overflow: hidden; gap: 14px; padding: 10px 16px 10px 12px; border-radius: 18px;
+  background: linear-gradient(180deg, rgba(22, 24, 48, .94), rgba(12, 13, 30, .95)) !important; border: 1px solid rgba(255,255,255,.10);
+  box-shadow: 0 16px 44px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.07); }
+.annonce-haut::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: linear-gradient(180deg, #ffd36b, #ff8a3d); }
+body.nuit .annonce-haut::before { background: linear-gradient(180deg, #a48bff, #5b4ad1); }
+.annonce-haut .ico-annonce { width: 40px; height: 40px; background: linear-gradient(135deg, #ffd36b, #ff9f43); color: #5a2a06; box-shadow: 0 0 18px rgba(255, 190, 80, .45); }
+body.nuit .annonce-haut .ico-annonce { background: linear-gradient(135deg, #8b6cff, #3b3a9e); color: #fff; box-shadow: 0 0 18px rgba(139, 108, 255, .45); }
+.annonce-haut .carte-annonce { width: 52px; }
+.annonce-haut .texte-annonce { font-size: 16px; font-weight: 500; color: #eef0ff; }
+.annonce-haut .texte-annonce b, .annonce-haut .role-annonce { font-weight: 700; }
+.leger .jeu .hud-phase, .leger .annonce-haut { backdrop-filter: none; }
