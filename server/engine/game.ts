@@ -43,7 +43,7 @@ export const MIN_JOUEURS = 5;
 
 export interface Bus {
   changement(): void;
-  annonce(cle: string, texte: string): void;
+  annonce(cle: string, texte: string, audio?: string): void;
   animation(type: string, data?: Record<string, unknown>): void;
   fin(p: Partie): void;
 }
@@ -192,8 +192,9 @@ export class Partie {
     this.journal.push(e);
     this.systeme(e.texte, e.type === 'mort' ? 'mort' : 'info');
   }
-  private annoncer(cle: string, texte: string) {
-    this.bus.annonce(cle, texte);
+  // audio : nom du fichier du conteur (public/audio/narrateur/<voix>/<audio>.mp3)
+  private annoncer(cle: string, texte: string, audio = cle) {
+    this.bus.annonce(cle, texte, audio);
     this.systeme(texte, 'annonce', cle);
   }
 
@@ -402,7 +403,7 @@ export class Partie {
     this.amoureux = null; this.cupidonChoix = []; this.cupidonFait = false; this.dernierProtege = null;
     this.corbeauMarque = null; this.anciensBlesses.clear(); this.idiotsReveles.clear();
     this.passer('distribution', DUREES_FIXES.distribution, () => this.debutNuit());
-    this.annoncer('distribution', 'Les cartes sont distribuées. Découvre ton rôle en secret.');
+    this.annoncer('distribution', 'Les cartes ont été distribuées. Découvrez votre rôle… et gardez-le secret.');
     this.bus.animation('distribution');
     this.bus.changement();
   }
@@ -441,11 +442,11 @@ export class Partie {
       this.etape = e;
       this.passer('nuit', this.reglages.dureeEtapeNuit + (e === 'loups' ? 15 : 0), () => this.finEtape());
       const textes: Record<EtapeNuit, string> = {
-        cupidon: 'Cupidon se réveille et décoche ses flèches sur deux joueurs qui tomberont amoureux.',
-        salvateur: 'Le salvateur se réveille. Qui va-t-il protéger cette nuit ?',
-        corbeau: 'Le corbeau se réveille. Va-t-il désigner un suspect ?',
-        voyante: 'La voyante ouvre les yeux. Elle choisit un joueur dont elle veut connaître le rôle.',
-        loups: 'Les loups-garous se réveillent et choisissent leur victime.',
+        cupidon: 'Cupidon se réveille. Il décoche ses flèches sur deux âmes, qui tomberont éperdument amoureuses.',
+        salvateur: 'Le salvateur se réveille. Cette nuit, qui protégera-t-il ?',
+        corbeau: 'Le corbeau prend son envol au-dessus des toits. Va-t-il désigner un suspect ?',
+        voyante: 'La voyante ouvre les yeux. Elle sonde l\'âme d\'un joueur pour découvrir sa véritable nature.',
+        loups: 'Les loups-garous se réveillent… Ils se reconnaissent, et choisissent leur victime.',
         sorciere: 'La sorcière se réveille. Va-t-elle utiliser ses potions ?',
       };
       this.annoncer(e, textes[e]);
@@ -530,9 +531,8 @@ export class Partie {
     if (victime) morts.add(victime);
     if (this.poisonCible) morts.add(this.poisonCible);
     this.mortsNuit = [...morts];
-    this.annoncer('jour', this.mortsNuit.length
-      ? `Le village se réveille. ${this.mortsNuit.length > 1 ? 'Deux corps ont été découverts' : 'Un corps a été découvert'}.`
-      : 'Le village se réveille. Personne n\'est mort cette nuit.');
+    const nbMorts = Math.min(2, this.mortsNuit.length);
+    this.annoncer('jour', ['Le jour se lève sur le village. Par miracle, personne n\'est mort cette nuit.', 'Le jour se lève sur le village… Un corps a été découvert.', 'Le jour se lève sur le village… Deux corps ont été découverts.'][nbMorts], 'jour_' + nbMorts);
     this.tuer(this.mortsNuit, 'nuit');
     this.bus.animation('lever');
     this.suiteApresMorts = () => this.debat();
@@ -556,7 +556,7 @@ export class Partie {
 
   private debat() {
     this.passer('debat', this.reglages.dureeDebat, () => this.debutVote());
-    this.annoncer('debat', 'Place au débat. Qui sont les loups-garous ?');
+    this.annoncer('debat', 'Place au débat. Qui se cache derrière les loups-garous ?');
     const marque = this.corbeauMarque ? this.joueur(this.corbeauMarque) : null;
     if (marque?.vivant) this.systeme(`Le corbeau a désigné ${marque.nom} : il commencera le vote avec 2 voix contre lui.`, 'vote');
     this.bus.changement();
@@ -565,7 +565,7 @@ export class Partie {
   private debutVote() {
     this.votes.clear();
     this.passer('vote', this.reglages.dureeVote, () => this.finVote());
-    this.annoncer('vote', `Vous avez ${this.reglages.dureeVote} secondes pour voter.`);
+    this.annoncer('vote', 'L\'heure du vote a sonné. Désignez celui que vous soupçonnez.');
     this.bus.animation('vote');
     this.bus.changement();
   }
@@ -582,7 +582,7 @@ export class Partie {
     if (bonus) { const n = this.joueur(bonus)!.nom; compte.set(n, [...(compte.get(n) || []), 'corbeau', 'corbeau']); }
     const recap = [...compte].sort((x, y) => y[1].length - x[1].length).map(([nom, qui]) => `${nom} ${qui.length} voix (${[...new Set(qui)].map(q => q === 'corbeau' ? '+2 du corbeau' : q).join(', ')})`);
     this.systeme(recap.length ? `Résultat du vote : ${recap.join(' · ')}` : 'Personne n\'a voté.', 'vote');
-    this.annoncer('verdict', elu ? 'Le village a rendu son verdict.' : 'Le village n\'a pas réussi à se mettre d\'accord.');
+    this.annoncer('verdict', elu ? 'Le village a rendu son verdict.' : 'Le village n\'a pas réussi à se mettre d\'accord.', elu ? 'verdict_oui' : 'verdict_non');
     const idiot = elu ? this.joueur(elu) : null;
     if (idiot && idiot.role === 'idiot' && !this.idiotsReveles.has(idiot.id)) {
       this.idiotsReveles.add(idiot.id);
@@ -626,7 +626,7 @@ export class Partie {
     const textesFin = {
       village: 'Les villageois ont chassé tous les loups. Le village est sauvé !',
       loups: 'Les loups-garous ont dévoré le village. La meute l\'emporte !',
-      amoureux: 'L\'amour a triomphé : les deux amoureux sont les derniers survivants !',
+      amoureux: 'L\'amour a triomphé. Les deux amoureux sont les derniers survivants.',
     };
     this.annoncer('fin_' + v, textesFin[v]);
     this.bus.animation('fin', { vainqueur: v });
