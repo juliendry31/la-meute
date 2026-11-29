@@ -8,6 +8,7 @@ import path from 'node:path';
 export interface Utilisateur {
   id: string; type: 'invite' | 'discord'; discord_id: string | null;
   pseudo: string; nom_affiche: string; avatar: string | null;
+  apparence: string | null; // JSON de la garde-robe (null : apparence générée depuis l'id)
 }
 
 type Ligne = Record<string, any>;
@@ -35,6 +36,8 @@ async function moteurPostgres(url: string): Promise<Moteur> {
   const pool = new pg.Pool({ connectionString: url, max: 5, ssl: local ? undefined : { rejectUnauthorized: false } });
   const conv = (sql: string) => { let i = 0; return sql.replace(/\?/g, () => '$' + ++i); };
   await pool.query(SCHEMA(true));
+  // Migrations douces : colonnes ajoutées après coup
+  await pool.query('ALTER TABLE utilisateurs ADD COLUMN IF NOT EXISTS apparence TEXT');
   return {
     async run(sql, p = []) { const r = await pool.query(conv(sql) + (/^\s*INSERT INTO parties_terminees/i.test(sql) ? ' RETURNING id' : ''), p); return { id: r.rows[0]?.id }; },
     async get(sql, p = []) { return (await pool.query(conv(sql), p)).rows[0]; },
@@ -48,6 +51,9 @@ async function moteurSqlite(): Promise<Moteur> {
   mkdirSync(dossier, { recursive: true });
   const db = new DatabaseSync(process.env.DB_FILE || path.join(dossier, 'lameute.db'));
   db.exec('PRAGMA journal_mode = WAL;' + SCHEMA(false));
+  // Migrations douces : colonnes ajoutées après coup
+  const colonnes = (db.prepare('PRAGMA table_info(utilisateurs)').all() as { name: string }[]).map(c => c.name);
+  if (!colonnes.includes('apparence')) db.exec('ALTER TABLE utilisateurs ADD COLUMN apparence TEXT');
   return {
     async run(sql, p = []) { const r = db.prepare(sql).run(...(p as any[])); return { id: Number(r.lastInsertRowid) }; },
     async get(sql, p = []) { return db.prepare(sql).get(...(p as any[])) as Ligne | undefined; },
@@ -62,14 +68,19 @@ export async function ouvrir() { m = process.env.DATABASE_URL ? await moteurPost
 const id = () => randomBytes(9).toString('base64url');
 const maintenant = () => Date.now();
 const DUREE_SESSION = 1000 * 60 * 60 * 24 * 30;
-const CHAMPS = 'id, type, discord_id, pseudo, nom_affiche, avatar';
+const CHAMPS = 'id, type, discord_id, pseudo, nom_affiche, avatar, apparence';
 const nombre = (x: unknown) => Number(x || 0);
 
-export async function creerInvite(pseudo: string): Promise<Utilisateur> {
-  const u: Utilisateur = { id: id(), type: 'invite', discord_id: null, pseudo, nom_affiche: pseudo, avatar: null };
-  await m.run('INSERT INTO utilisateurs (id, type, discord_id, pseudo, nom_affiche, avatar, cree_le, vu_le) VALUES (?,?,?,?,?,?,?,?)',
-    [u.id, u.type, null, u.pseudo, u.nom_affiche, null, maintenant(), maintenant()]);
+export async function creerInvite(pseudo: string, apparence: string | null = null): Promise<Utilisateur> {
+  const u: Utilisateur = { id: id(), type: 'invite', discord_id: null, pseudo, nom_affiche: pseudo, avatar: null, apparence };
+  await m.run('INSERT INTO utilisateurs (id, type, discord_id, pseudo, nom_affiche, avatar, apparence, cree_le, vu_le) VALUES (?,?,?,?,?,?,?,?,?)',
+    [u.id, u.type, null, u.pseudo, u.nom_affiche, null, apparence, maintenant(), maintenant()]);
   return u;
+}
+
+// Garde-robe : apparence choisie par le joueur (JSON déjà validé)
+export async function majApparence(utilisateurId: string, apparence: string | null) {
+  await m.run('UPDATE utilisateurs SET apparence=? WHERE id=?', [apparence, utilisateurId]);
 }
 
 // Crée ou met à jour (synchronisation à chaque connexion) un compte Discord.
@@ -79,7 +90,7 @@ export async function upsertDiscord(d: { discord_id: string; pseudo: string; nom
     await m.run('UPDATE utilisateurs SET pseudo=?, nom_affiche=?, avatar=?, vu_le=? WHERE id=?', [d.pseudo, d.nom_affiche, d.avatar, maintenant(), existant.id]);
     return { ...existant, ...d };
   }
-  const u: Utilisateur = { id: id(), type: 'discord', ...d };
+  const u: Utilisateur = { id: id(), type: 'discord', apparence: null, ...d };
   await m.run('INSERT INTO utilisateurs (id, type, discord_id, pseudo, nom_affiche, avatar, cree_le, vu_le) VALUES (?,?,?,?,?,?,?,?)',
     [u.id, u.type, u.discord_id, u.pseudo, u.nom_affiche, u.avatar, maintenant(), maintenant()]);
   return u;
@@ -117,13 +128,18 @@ export async function enregistrerPartie(code: string, vainqueur: string, lignes:
 export async function statistiques(utilisateurId: string) {
   const g = await m.get('SELECT COUNT(*) AS parties, COALESCE(SUM(gagne),0) AS victoires FROM participations WHERE utilisateur_id=?', [utilisateurId]);
   const parRole = await m.all('SELECT role, COUNT(*) AS parties, SUM(gagne) AS victoires FROM participations WHERE utilisateur_id=? GROUP BY role', [utilisateurId]);
-  return { parties: nombre(g?.parties), victoires: nombre(g?.victoires), parRole: parRole.map(r => ({ role: r.role, parties: nombre(r.parties), victoires: nombre(r.victoires) })) };
+  const parCamp = await m.all('SELECT camp, COUNT(*) AS parties, SUM(gagne) AS victoires FROM participations WHERE utilisateur_id=? GROUP BY camp', [utilisateurId]);
+  return {
+    parties: nombre(g?.parties), victoires: nombre(g?.victoires),
+    parRole: parRole.map(r => ({ role: r.role, parties: nombre(r.parties), victoires: nombre(r.victoires) })),
+    parCamp: parCamp.map(r => ({ camp: r.camp, parties: nombre(r.parties), victoires: nombre(r.victoires) })),
+  };
 }
 
 export async function classement(limite = 20) {
   const l = await m.all(`
-    SELECT u.id, u.nom_affiche, u.avatar, COUNT(*) AS parties, SUM(p.gagne) AS victoires
+    SELECT u.id, u.nom_affiche, u.avatar, u.apparence, COUNT(*) AS parties, SUM(p.gagne) AS victoires
     FROM participations p JOIN utilisateurs u ON u.id = p.utilisateur_id
-    GROUP BY u.id, u.nom_affiche, u.avatar ORDER BY victoires DESC, parties ASC LIMIT ?`, [limite]);
+    GROUP BY u.id, u.nom_affiche, u.avatar, u.apparence ORDER BY victoires DESC, parties ASC LIMIT ?`, [limite]);
   return l.map(r => ({ ...r, parties: nombre(r.parties), victoires: nombre(r.victoires) }));
 }

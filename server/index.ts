@@ -11,6 +11,8 @@ import { pseudoInterdit } from './pseudos.ts';
 import * as db from './db.ts';
 import { Partie, ErreurJeu, Membre, Reglages } from './engine/game.ts';
 import { ROLES } from './engine/roles.ts';
+// Catalogue de la garde-robe, partagé avec le navigateur
+import { validerApparence } from '../public/js/garderobe.js';
 
 const racine = process.cwd();
 const app = express();
@@ -50,7 +52,11 @@ function limite(cle: string, max: number, fenetreMs: number) {
 }
 setInterval(() => { const now = Date.now(); for (const [k, c] of compteurs) if (now - c.t > 600_000) compteurs.delete(k); }, 300_000).unref();
 
-const publicUtilisateur = (u: db.Utilisateur) => ({ id: u.id, type: u.type, pseudo: u.pseudo, nom: u.nom_affiche, avatar: u.avatar });
+const lireApparence = (j: string | null | undefined) => {
+  if (!j) return null;
+  try { return validerApparence(JSON.parse(j)) as Record<string, string>; } catch { return null; }
+};
+const publicUtilisateur = (u: db.Utilisateur) => ({ id: u.id, type: u.type, pseudo: u.pseudo, nom: u.nom_affiche, avatar: u.avatar, apparence: lireApparence(u.apparence) });
 
 // ---------- Authentification ----------
 
@@ -66,7 +72,10 @@ app.post('/api/invite', async (req, res) => {
   const pseudo = String(req.body?.pseudo || '').replace(/\s+/g, ' ').trim();
   if (!PSEUDO_OK.test(pseudo)) return res.status(400).json({ erreur: 'Choisis un pseudo de 2 à 20 caractères (lettres, chiffres, espaces, - _ .).' });
   if (pseudoInterdit(pseudo)) return res.status(400).json({ erreur: 'Ce pseudo n\'est pas autorisé. Choisis-en un autre.' });
-  const u = await db.creerInvite(pseudo);
+  // Apparence choisie avant de créer le compte invité (garde-robe ouverte depuis l'accueil)
+  let apparence: string | null = null;
+  if (req.body?.apparence) { try { apparence = JSON.stringify(validerApparence(req.body.apparence, {})); } catch { apparence = null; } }
+  const u = await db.creerInvite(pseudo, apparence);
   res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).json({ utilisateur: publicUtilisateur(u) });
 });
 
@@ -116,6 +125,21 @@ app.get('/auth/discord/retour', async (req, res) => {
   }
 });
 
+// Garde-robe : enregistre l'apparence du joueur (éléments verrouillés refusés selon ses statistiques)
+app.post('/api/apparence', async (req, res) => {
+  const u = await db.utilisateurDeSession(req.cookies[COOKIE]);
+  if (!u) return res.status(401).json({ erreur: 'Non connecté.' });
+  if (!limite('app:' + u.id, 20, 60_000)) return res.status(429).json({ erreur: 'Doucement ! Réessaie dans un instant.' });
+  let apparence: Record<string, string>;
+  try { apparence = validerApparence(req.body?.apparence, await db.statistiques(u.id)); }
+  catch (e) { return res.status(400).json({ erreur: (e as Error).message }); }
+  await db.majApparence(u.id, JSON.stringify(apparence));
+  // En direct : les sockets du joueur et les parties où il se trouve
+  for (const s of io.sockets.adapter.rooms.get('u:' + u.id) || []) { const sock = io.sockets.sockets.get(s); if (sock?.data.u) sock.data.u.apparence = apparence; }
+  for (const p of parties.values()) p.majApparence(u.id, apparence);
+  res.json({ apparence });
+});
+
 app.post('/api/discord/dissocier', async (req, res) => {
   const u = await db.utilisateurDeSession(req.cookies[COOKIE]);
   if (!u) return res.status(401).json({ erreur: 'Non connecté.' });
@@ -161,7 +185,7 @@ app.get('/api/partie/:code', (req, res) => {
   if (!p) return res.status(404).json({ erreur: 'Partie introuvable.' });
   res.json({ resume: p.resumeLobby() });
 });
-app.get('/api/classement', async (_req, res) => res.json({ classement: await db.classement(30) }));
+app.get('/api/classement', async (_req, res) => res.json({ classement: (await db.classement(30)).map(l => ({ ...l, apparence: lireApparence(l.apparence) })) }));
 
 // ---------- Fichiers ----------
 app.use('/polices/fell-sc', express.static(path.join(racine, 'node_modules/@fontsource/im-fell-english-sc'), { maxAge: '7d' }));
@@ -253,7 +277,7 @@ function creerPartie(hote: Membre, reglages: Partial<Reglages>) {
   return p;
 }
 
-const membreDe = (u: ReturnType<typeof publicUtilisateur>): Membre => ({ id: u.id, nom: u.nom, avatar: u.avatar, invite: u.type === 'invite' });
+const membreDe = (u: ReturnType<typeof publicUtilisateur>): Membre => ({ id: u.id, nom: u.nom, avatar: u.avatar, invite: u.type === 'invite', apparence: u.apparence });
 type Ack = (r: unknown) => void;
 const sur = (socket: Socket, evt: string, f: (data: any) => unknown) => {
   socket.on(evt, async (data: any, ack?: Ack) => {
