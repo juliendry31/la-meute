@@ -41,6 +41,15 @@ export const REGLAGES_DEFAUT: Reglages = {
 };
 
 export const DUREES_FIXES = { distribution: 9, aube: 8, verdict: 7, chasseur: 25 };
+// Place du village : coordonnées au sol en rayons de la place (feu en 0,0 ; z vers le spectateur).
+// Dans le salon, chacun peut marcher entre PLACE.min (pas dans le feu) et PLACE.max.
+export const PLACE = { min: 0.3, max: 1.08 };
+type Position = { x: number; z: number };
+// Place n°i d'un cercle de n joueurs (même formule que le client)
+export const placeCercle = (i: number, n: number): Position => {
+  const a = Math.PI / 2 + ((i + 0.5) / Math.max(1, n)) * Math.PI * 2;
+  return { x: +Math.cos(a).toFixed(3), z: +Math.sin(a).toFixed(3) };
+};
 export const MIN_JOUEURS = 5;
 
 export interface Bus {
@@ -104,6 +113,7 @@ export class Partie {
   secrets = new Map<string, Evenement[]>();
   private messages: Message[] = [];
   private msgId = 0;
+  private positions = new Map<string, Position>(); // salon uniquement
   private dernierMsg = new Map<string, number>();
   creeeLe = Date.now();
 
@@ -381,6 +391,9 @@ export class Partie {
     this.journal = []; this.secrets.clear(); this.votes.clear(); this.messages = [];
     this.chasseursEnAttente = []; this.suiteApresMorts = null;
     for (const j of this.joueurs) { j.role = undefined; j.vivant = true; }
+    // Retour au salon : chacun reste à sa place du cercle de la partie
+    this.positions.clear();
+    this.joueurs.forEach((j, i) => this.positions.set(j.id, placeCercle(i, this.joueurs.length)));
   }
 
   // ---------- Déroulement ----------
@@ -392,6 +405,40 @@ export class Partie {
     if (this.prets.has(id)) { this.prets.delete(id); this.systeme(`${j!.nom} n'est plus prêt`); }
     else { this.prets.add(id); this.systeme(`${j!.nom} est prêt !`, 'pret'); }
     this.bus.changement();
+  }
+
+  // Déplacement d'un joueur sur la place, pendant le salon uniquement.
+  bouger(id: string, x: unknown, z: unknown) {
+    if (!this.joueur(id) || this.phase !== 'lobby') refuser('Pas maintenant.');
+    let px = Number(x), pz = Number(z);
+    if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(px) || !Number.isFinite(pz) || Math.abs(px) > 3 || Math.abs(pz) > 3) refuser('Position invalide.');
+    const r = Math.hypot(px, pz);
+    if (r < 1e-6) { px = 0; pz = PLACE.min; }
+    else if (r < PLACE.min || r > PLACE.max) { const k = Math.min(PLACE.max, Math.max(PLACE.min, r)) / r; px *= k; pz *= k; }
+    this.positions.set(id, { x: +px.toFixed(3), z: +pz.toFixed(3) });
+    this.bus.changement();
+  }
+  // Chaque joueur du salon a une position ; les nouveaux prennent la place libre du cercle la plus dégagée.
+  private placer() {
+    const ids = new Set(this.joueurs.map(j => j.id));
+    for (const id of this.positions.keys()) if (!ids.has(id)) this.positions.delete(id);
+    for (const j of this.joueurs) {
+      if (this.positions.has(j.id)) continue;
+      const autres = [...this.positions.values()];
+      let meilleure = placeCercle(0, 24), score = -Infinity;
+      for (let k = 0; k < 24; k++) {
+        const c = placeCercle(k, 24);
+        const d = autres.length ? Math.min(...autres.map(o => Math.hypot(o.x - c.x, o.z - c.z))) : 2;
+        const sc = Math.min(d, 1.2) + c.z * 0.04; // à distance égale, on préfère le devant de la place
+        if (sc > score + 1e-9) { score = sc; meilleure = c; }
+      }
+      this.positions.set(j.id, meilleure);
+    }
+  }
+  private positionSalon(id: string) {
+    if (this.phase !== 'lobby') return undefined;
+    this.placer();
+    return this.positions.get(id);
   }
 
   lancer(hote: string) {
@@ -410,6 +457,7 @@ export class Partie {
     this.attente = [];
     this.potions = { vie: true, mort: true };
     this.prets.clear();
+    this.positions.clear();
     this.amoureux = null; this.cupidonChoix = []; this.cupidonFait = false; this.dernierProtege = null;
     this.corbeauMarque = null; this.anciensBlesses.clear(); this.idiotsReveles.clear();
     this.passer('distribution', DUREES_FIXES.distribution, () => this.debutNuit());
@@ -857,6 +905,7 @@ export class Partie {
         potions: moi?.role === 'sorciere' || this.phase === 'fin' ? this.potions : undefined,
         joueurs: this.joueurs.map(j => ({
           id: j.id, nom: j.nom, avatar: j.avatar, apparence: j.apparence ?? null, invite: j.invite, fournisseur: j.fournisseur, niveau: j.niveau, vivant: j.vivant, connecte: j.connecte, muet: j.muet, pret: this.phase === 'lobby' && this.prets.has(j.id),
+          pos: this.positionSalon(j.id),
           role: this.roleVisible(moi, j),
           vote: voteVisible ? this.votes.get(j.id) || null : null,
           choixLoup: loupsVoient && j.role === 'loup' ? this.votesLoups.get(j.id) || null : null,
@@ -886,6 +935,7 @@ export class Partie {
       tour: this.tour, vainqueur: this.vainqueur, hoteId: this.hoteId,
       joueurs: this.joueurs.map(j => ({
         id: j.id, nom: j.nom, avatar: j.avatar, apparence: j.apparence ?? null, invite: j.invite, fournisseur: j.fournisseur, niveau: j.niveau, vivant: j.vivant, connecte: j.connecte,
+        pos: this.positionSalon(j.id),
         role: this.phase === 'fin' || !j.vivant || this.idiotsReveles.has(j.id) ? j.role : undefined,
         vote: voteVisible ? this.votes.get(j.id) || null : null,
       })),
