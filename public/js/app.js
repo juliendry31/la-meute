@@ -634,6 +634,13 @@ function hudHTML(p, cache) {
   if (p.phase === 'lobby') { const pr = p.joueurs.filter(j => j.pret).length; sous = `${p.joueurs.length}${p.reglages?.maxJoueurs ? '/' + p.reglages.maxJoueurs : ''} joueurs autour du feu · ${pr} prêt${pr > 1 ? 's' : ''}`; }
   const mode = p.phase === 'nuit' ? 'nuit' : ['vote', 'verdict', 'chasseur'].includes(p.phase) ? 'vote' : 'jour';
   const ico = mode === 'nuit' ? 'lune' : mode === 'vote' ? 'vote' : p.phase === 'lobby' ? 'feu' : p.phase === 'fin' ? 'trophee2' : 'soleil';
+  if (p.phase === 'lobby' && !cache) {
+    const n = p.joueurs.length, max = p.reglages?.maxJoueurs || n, pr = p.joueurs.filter(j => j.pret).length;
+    return `<div class="hud-phase hud-salon verre jour"><div class="icone-phase">${art.icone('feu')}</div>
+      <div class="textes"><div class="phase">Rassemblement</div>
+        <div class="stats-salon"><span class="stat"><b>${n}</b>/${max} joueurs</span><span class="stat pret ${pr && pr === n ? 'tous' : ''}">${art.icone('ok')}<b>${pr}</b>/${n} prêts</span></div>
+        <div class="jauge-salon"><i style="width:${n ? Math.round(pr / n * 100) : 0}%"></i></div></div></div>`;
+  }
   return `<div class="hud-phase verre ${mode}"><div class="icone-phase">${art.icone(ico)}</div>
     <div class="textes"><div class="phase">${h(titre)}</div><div class="sous">${h(sous)}</div></div>
     ${p.finPhase ? '<div class="chrono"><svg viewBox="0 0 50 50"><circle class="fond-anneau" cx="25" cy="25" r="21"/><circle class="reste" cx="25" cy="25" r="21" stroke-dasharray="131.95" stroke-dashoffset="0"/></svg><span class="temps"></span></div>' : ''}</div>`;
