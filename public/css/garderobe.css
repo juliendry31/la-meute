@@ -1,0 +1,115 @@
+/* ==========================================================
+   Garde-robe : éditeur du personnage
+   ========================================================== */
+.garderobe-fond { padding: 18px; }
+.garderobe-fond.gr-sortie { animation: fondu .18s reverse both; }
+.garderobe {
+  width: min(1060px, 100%); height: min(700px, calc(100vh - 36px)); padding: 0; overflow: hidden;
+  display: grid; grid-template-columns: minmax(300px, 40%) 1fr; animation: pop .35s cubic-bezier(.3,1.5,.5,1) both;
+}
+.gr-fermer { position: absolute; top: 14px; right: 14px; z-index: 3; width: 40px; height: 40px; }
+
+/* ----- Scène : grand aperçu animé ----- */
+.gr-scene {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 18px;
+  padding: 26px 24px 28px; overflow: hidden; isolation: isolate;
+  background:
+    radial-gradient(70% 45% at 50% 88%, rgba(255, 150, 70, .28), transparent 70%),
+    radial-gradient(90% 70% at 50% 30%, rgba(120, 110, 210, .18), transparent 70%),
+    linear-gradient(180deg, rgba(14, 18, 38, .9), rgba(28, 20, 30, .92));
+  border-right: 1px solid var(--bord);
+}
+.gr-scene::before { /* lucioles / poussière de braise */
+  content: ''; position: absolute; inset: 0; z-index: -1; opacity: .55; pointer-events: none;
+  background-image: radial-gradient(2px 2px at 20% 30%, #ffcf7a, transparent), radial-gradient(1.5px 1.5px at 75% 22%, #ffd9a0, transparent),
+    radial-gradient(2px 2px at 62% 64%, #ffb547, transparent), radial-gradient(1.5px 1.5px at 30% 72%, #ffe0b0, transparent),
+    radial-gradient(1.5px 1.5px at 85% 52%, #ffcf7a, transparent);
+  animation: gr-braises 9s linear infinite;
+}
+@keyframes gr-braises { from { transform: translateY(14px); opacity: .2; } 40% { opacity: .6; } to { transform: translateY(-40px); opacity: 0; } }
+.gr-lueur { position: absolute; left: 50%; top: 46%; width: 340px; height: 340px; transform: translate(-50%, -50%); border-radius: 50%; z-index: -1;
+  background: radial-gradient(closest-side, rgba(255, 190, 110, .22), rgba(255, 140, 60, .06) 60%, transparent); animation: gr-lueur 4s ease-in-out infinite; }
+@keyframes gr-lueur { 50% { transform: translate(-50%, -50%) scale(1.08); opacity: .8; } }
+.gr-podium { position: relative; width: min(310px, 84%); margin: auto 0 0; }
+.gr-apercu { position: relative; z-index: 1; width: 100%; filter: drop-shadow(0 14px 18px rgba(0,0,0,.45)); }
+.gr-apercu.gr-pop .perso-svg { animation: gr-pop .38s cubic-bezier(.3,1.7,.5,1); }
+@keyframes gr-pop { from { transform: scale(.94) translateY(6px); } }
+.gr-socle { position: absolute; left: 6%; right: 6%; bottom: 2%; height: 13%; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 190, 120, .3), rgba(255, 140, 70, .08) 70%, transparent); filter: blur(1px); }
+.gr-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; position: relative; z-index: 2; }
+.gr-actions .btn { min-width: 140px; }
+
+/* ----- Réglages : une ligne par catégorie ----- */
+.gr-reglages { display: flex; flex-direction: column; min-height: 0; padding: 26px 22px 0 26px; }
+.gr-entete { display: flex; align-items: center; gap: 14px; padding-right: 52px; margin-bottom: 16px; }
+.gr-entete h2 { margin: 0; }
+.gr-compteur { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 20px; font-weight: 800; font-size: 13px;
+  color: var(--ambre); background: rgba(255, 181, 71, .12); box-shadow: inset 0 0 0 1px rgba(255, 181, 71, .25); }
+.gr-compteur .ico { width: 15px; height: 15px; }
+.gr-lignes { overflow-y: auto; display: grid; gap: 8px; padding: 2px 8px 26px 0; align-content: start; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+.gr-ligne {
+  display: grid; grid-template-columns: 104px 1fr; align-items: center; gap: 8px 14px; padding: 9px 12px; border-radius: 16px;
+  background: rgba(255, 255, 255, .035); border: 1px solid rgba(255, 255, 255, .06); transition: background .2s, border-color .2s, opacity .2s; outline: none;
+}
+.gr-ligne:hover, .gr-ligne:focus-within, .gr-ligne:focus-visible { background: rgba(255, 255, 255, .065); border-color: rgba(255, 255, 255, .12); }
+.gr-label { font-size: 12px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--texte-2); }
+.gr-ligne > .gr-pastilles { grid-column: 2; }
+.gr-ligne.gr-inactif { opacity: .42; }
+
+.gr-selecteur { display: grid; grid-template-columns: 38px 1fr 38px; align-items: center; gap: 8px; }
+.gr-fleche { width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 12px; color: var(--texte);
+  background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); transition: transform .15s cubic-bezier(.3,1.6,.5,1), background .15s; }
+.gr-fleche svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.gr-fleche:hover { background: rgba(255, 181, 71, .22); transform: scale(1.08); }
+.gr-fleche:active { transform: scale(.92); }
+.gr-valeur { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 40px; text-align: center; overflow: hidden; }
+.gr-nom { display: inline-flex; align-items: center; gap: 6px; font-family: var(--titre); font-weight: 600; font-size: 17px; white-space: nowrap;
+  animation: gr-glisse .3s cubic-bezier(.3,1.4,.5,1) both; }
+@keyframes gr-glisse { from { transform: translateX(calc(var(--sens) * 22px)); opacity: 0; } }
+.gr-nom .ico { width: 16px; height: 16px; color: var(--ambre); }
+.gr-points { display: flex; gap: 3px; justify-content: center; }
+.gr-points i { width: 5px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .2); transition: width .25s, background .25s; }
+.gr-points i.ferme { background: rgba(255, 255, 255, .08); }
+.gr-points i.on { width: 14px; background: var(--ambre); }
+.gr-bloque .gr-nom { color: var(--texte-3); }
+.gr-bloque { background: repeating-linear-gradient(135deg, rgba(255,255,255,.025) 0 8px, rgba(255,255,255,.045) 8px 16px); }
+.gr-condition { font-size: 12.5px; font-weight: 700; color: #ffcf85; }
+.gr-condition b { margin-left: 7px; color: var(--texte-2); font-weight: 800; }
+.gr-barre { width: 130px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.gr-barre i { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #ffb547, #ff6f3c); }
+
+/* Pastilles de couleur */
+.gr-pastilles { display: flex; flex-wrap: wrap; gap: 7px; }
+.gr-pastille { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: linear-gradient(135deg, var(--c) 52%, var(--c2) 52%);
+  box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, .35), inset 0 2px 3px rgba(255, 255, 255, .2), 0 2px 5px rgba(0, 0, 0, .3);
+  transition: transform .18s cubic-bezier(.3,1.6,.5,1), box-shadow .18s; }
+.gr-pastille:hover { transform: scale(1.15); }
+.gr-pastille.actif { transform: scale(1.12); box-shadow: 0 0 0 2.5px #10142a, 0 0 0 5px var(--ambre), 0 4px 10px rgba(0, 0, 0, .4); }
+
+/* Silhouette : bascule Homme / Femme */
+.gr-bascule { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 13px; background: rgba(0, 0, 0, .3); isolation: isolate; }
+.gr-bascule button { position: relative; z-index: 1; border: 0; background: none; padding: 8px 10px; font-family: var(--titre); font-weight: 600; font-size: 16px; color: var(--texte-2); transition: color .2s; }
+.gr-bascule button.actif { color: #2a1206; }
+.gr-curseur { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 10px;
+  background: linear-gradient(180deg, #ffb547, #ff8a45); box-shadow: 0 4px 14px rgba(255, 120, 50, .35); transition: transform .32s cubic-bezier(.3,1.4,.5,1); }
+.gr-bascule[data-v=femme] .gr-curseur { transform: translateX(100%); }
+
+/* Bouton dans l'en-tête et l'accueil */
+.b-mon-perso { gap: 8px; }
+.b-mon-perso .avatar { width: 26px; height: 26px; }
+
+/* ----- Téléphone ----- */
+@media (max-width: 760px) {
+  .garderobe-fond { padding: 0; }
+  .garderobe { height: 100%; width: 100%; border-radius: 0; grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .gr-scene { flex-direction: row; align-items: flex-end; justify-content: center; gap: 12px; padding: 14px 14px 14px; border-right: 0; border-bottom: 1px solid var(--bord); }
+  .gr-lueur { width: 220px; height: 220px; left: 34%; }
+  .gr-podium { width: 128px; margin: 0; flex: none; }
+  .gr-actions { flex-direction: column; align-self: center; }
+  .gr-actions .btn { min-width: 150px; padding: 10px 14px; }
+  .gr-reglages { padding: 14px 10px 0 14px; }
+  .gr-entete { margin-bottom: 10px; } .gr-entete h2 { font-size: 22px; }
+  .gr-ligne { grid-template-columns: 1fr; gap: 6px; padding: 8px 10px; }
+  .gr-ligne > .gr-pastilles { grid-column: 1; }
+  .gr-pastille { width: 30px; height: 30px; }
+}
