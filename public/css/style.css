@@ -1031,3 +1031,10 @@ body.nuit #fond { background: linear-gradient(180deg, #060d18 40%, #10151c 70%, 
 
 /* Joueurs envoûtés par la flûte */
 .pastille.envoute { background: linear-gradient(135deg, #4ff0c6, #1f8a74); color: #04201b; }
+
+.infobulle-role { width: 300px; }
+.infobulle-role small.camp-solo { color: #4ff0c6; }
+
+/* Panneau du chef : titres des groupes de rôles */
+.grille-roles .titre-groupe-roles { grid-column: 1 / -1; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; opacity: .6; margin: 6px 2px -2px; }
+.grille-roles .titre-groupe-roles:first-child { margin-top: 0; }
