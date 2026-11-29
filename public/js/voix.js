@@ -120,7 +120,8 @@ export class Vocal {
     for (const id of [...this.pcs.keys()]) if (!voulus.has(id)) this.fermer(id);
     for (const id of voulus) { if (!this.pcs.has(id) && this.moi < id) this.creer(id, true); }
     for (const id of this.pcs.keys()) this.brancherEnvoi(id);
-    for (const [id, a] of this.audios) a.muted = !recevoir.includes(id);
+    this.brouille = !!canal?.brouille;
+    for (const [id, a] of this.audios) this.sortieAudio(id, a);
     this.majPiste();
   }
 
@@ -143,7 +144,7 @@ export class Vocal {
       let a = this.audios.get(id);
       if (!a) { a = new Audio(); a.autoplay = true; this.audios.set(id, a); document.body.appendChild(a); a.style.display = 'none'; }
       a.srcObject = e.streams[0] || new MediaStream([e.track]);
-      a.muted = !this.recevoir.includes(id);
+      this.sortieAudio(id, a);
       this.volume(id);
       if (this.r.sortie && a.setSinkId) a.setSinkId(this.r.sortie).catch(() => {});
       a.play().catch(() => {});
@@ -178,7 +179,58 @@ export class Vocal {
     } catch (e) { console.warn('[vocal]', e); }
   }
 
+  // Sortie d'un joueur distant : directe, ou brouillée (petite fille qui écoute les loups)
+  sortieAudio(id, a) {
+    const entendu = (this.recevoir || []).includes(id);
+    if (entendu && this.brouille && a.srcObject) { a.muted = true; this.brouiller(id, a.srcObject); }
+    else { this.debrouiller(id); a.muted = !entendu; }
+  }
+
+  // Voix méconnaissable : radio grésillante (bande étroite), modulation robotique, saturation, souffle et petites coupures
+  brouiller(id, flux) {
+    this.brouilles = this.brouilles || new Map();
+    const deja = this.brouilles.get(id); if (deja?.flux === flux) return;
+    this.debrouiller(id);
+    const c = this.ctxB = this.ctxB || new AudioContext();
+    if (c.state === 'suspended') c.resume();
+    if (this.r.sortie && c.setSinkId) c.setSinkId(this.r.sortie).catch(() => {});
+    const src = c.createMediaStreamSource(flux);
+    const passeHaut = c.createBiquadFilter(); passeHaut.type = 'highpass'; passeHaut.frequency.value = 500;
+    const passeBas = c.createBiquadFilter(); passeBas.type = 'lowpass'; passeBas.frequency.value = 2200;
+    // modulation en anneau : la voix est multipliée par une onde, ce qui casse le timbre
+    const anneau = c.createGain(); anneau.gain.value = 0;
+    const osc = c.createOscillator(); osc.type = 'sine'; osc.frequency.value = 72;
+    const lfo = c.createOscillator(); lfo.frequency.value = 0.7; const lfoG = c.createGain(); lfoG.gain.value = 25;
+    lfo.connect(lfoG); lfoG.connect(osc.frequency); osc.connect(anneau.gain);
+    const sat = c.createWaveShaper(); const k = 18, n = 1024, courbe = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = i * 2 / n - 1; courbe[i] = (1 + k) * x / (1 + k * Math.abs(x)); }
+    sat.curve = courbe;
+    const coupe = c.createGain(); coupe.gain.value = 1;
+    const vol = c.createGain(); vol.gain.value = Math.min(1, (this.r.volumes[id] ?? 1) * this.r.general) * 0.9;
+    src.connect(passeHaut); passeHaut.connect(passeBas); passeBas.connect(anneau); anneau.connect(sat); sat.connect(coupe); coupe.connect(vol); vol.connect(c.destination);
+    // grésillement de fond
+    const bruit = c.createBufferSource(); const b = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); const d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (Math.random() < 0.02 ? 0.9 : 0.12);
+    bruit.buffer = b; bruit.loop = true; const bruitG = c.createGain(); bruitG.gain.value = 0.05; const bruitF = c.createBiquadFilter(); bruitF.type = 'bandpass'; bruitF.frequency.value = 1800;
+    bruit.connect(bruitF); bruitF.connect(bruitG); bruitG.connect(vol);
+    osc.start(); lfo.start(); bruit.start();
+    // petites coupures irrégulières
+    const minuteur = setInterval(() => {
+      const t = c.currentTime;
+      if (Math.random() < 0.35) { coupe.gain.setValueAtTime(0.05, t); coupe.gain.setValueAtTime(1, t + 0.05 + Math.random() * 0.12); }
+    }, 220);
+    this.brouilles.set(id, { flux, noeuds: [src, passeHaut, passeBas, anneau, osc, lfo, lfoG, sat, coupe, vol, bruit, bruitG, bruitF], minuteur });
+  }
+
+  debrouiller(id) {
+    const e = this.brouilles?.get(id); if (!e) return;
+    clearInterval(e.minuteur);
+    for (const nd of e.noeuds) { try { nd.stop?.(); } catch {} try { nd.disconnect(); } catch {} }
+    this.brouilles.delete(id);
+  }
+
   fermer(id) {
+    this.debrouiller(id);
     this.pcs.get(id)?.close(); this.pcs.delete(id);
     const a = this.audios.get(id); if (a) { a.srcObject = null; a.remove(); } this.audios.delete(id);
     this.attenteIce.delete(id);

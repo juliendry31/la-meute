@@ -636,11 +636,11 @@ function hudHTML(p, cache) {
   const mode = p.phase === 'nuit' ? 'nuit' : ['vote', 'verdict', 'chasseur'].includes(p.phase) ? 'vote' : 'jour';
   const ico = mode === 'nuit' ? 'lune' : mode === 'vote' ? 'vote' : p.phase === 'lobby' ? 'feu' : p.phase === 'fin' ? 'trophee2' : 'soleil';
   if (p.phase === 'lobby' && !cache) {
-    const n = p.joueurs.length, max = p.reglages?.maxJoueurs || n, pr = p.joueurs.filter(j => j.pret).length;
+    const n = p.joueurs.length, max = p.reglages?.maxJoueurs || n, pr = p.joueurs.filter(j => j.pret && j.id !== p.hoteId).length, aP = Math.max(0, n - 1);
     return `<div class="hud-phase hud-salon verre jour"><div class="icone-phase">${art.icone('feu')}</div>
       <div class="textes"><div class="phase">Rassemblement</div>
-        <div class="stats-salon"><span class="stat"><span class="txt"><b>${n}</b>/${max} joueurs</span></span><span class="stat pret ${pr && pr === n ? 'tous' : ''}">${art.icone('ok')}<span class="txt"><b>${pr}</b>/${n} prêt${n > 1 ? 's' : ''}</span></span></div>
-        <div class="jauge-salon"><i style="width:${n ? Math.round(pr / n * 100) : 0}%"></i></div></div></div>`;
+        <div class="stats-salon"><span class="stat"><span class="txt"><b>${n}</b>/${max} joueurs</span></span><span class="stat pret ${pr && pr === aP ? 'tous' : ''}">${art.icone('ok')}<span class="txt"><b>${pr}</b>/${aP} prêt${aP > 1 ? 's' : ''}</span></span></div>
+        <div class="jauge-salon"><i style="width:${aP ? Math.round(pr / aP * 100) : 0}%"></i></div></div></div>`;
   }
   return `<div class="hud-phase verre ${mode}"><div class="icone-phase">${art.icone(ico)}</div>
     <div class="textes"><div class="phase">${h(titre)}</div><div class="sous">${h(sous)}</div></div>
@@ -648,7 +648,7 @@ function hudHTML(p, cache) {
 }
 function majEnseigne() {
   const p = E.vue.partie;
-  const cle = [p.phase, p.etape, p.tour, masque(), p.joueurs.length, p.joueurs.filter(j => j.pret).length, !!p.finPhase].join('|');
+  const cle = [p.phase, p.etape, p.tour, masque(), p.joueurs.length, p.joueurs.filter(j => j.pret).length, p.hoteId, !!p.finPhase].join('|');
   if (E.hudCle === cle) return;
   E.hudCle = cle;
   $('#enseigne').innerHTML = hudHTML(p, masque());
@@ -919,7 +919,7 @@ function majBasGauche() {
   }
   if (p.reglages.vocal && moi.statut === 'joueur' && !E.vocalAuto && !v?.actif) { E.vocalAuto = true; setTimeout(rejoindreVocal, 400); }
   majReactions();
-  const pret = p.phase === 'lobby' && moi.statut === 'joueur'
+  const pret = p.phase === 'lobby' && moi.statut === 'joueur' && !moi.estHote
     ? `<button class="btn ${p.joueurs.find(j => j.id === moi.id)?.pret ? 'mousse' : 'clair'} bouton-pret" id="b-pret">${art.icone('ok')} ${p.joueurs.find(j => j.id === moi.id)?.pret ? 'Prêt !' : 'Je suis prêt'}</button>` : '';
   const sig = carte + voix + pret;
   if (el.dataset.v === sig) return; el.dataset.v = sig;
@@ -999,7 +999,8 @@ function majRassemblement() {
   const places = Math.max(5, p.joueurs.length);
   const nbVillageois = Math.max(0, places - nbRoles);
   const tropDeRoles = nbRoles > places;
-  const prets = p.joueurs.filter(j => j.pret).length;
+  const prets = p.joueurs.filter(j => j.pret && j.id !== p.hoteId).length;
+  const aPreparer = p.joueurs.filter(j => j.id !== p.hoteId).length; // le chef ne se met pas prêt
   const code = masque() ? '••••••' : h(p.code);
 
   // ----- Joueur (pas chef) : petit encadré qui résume la partie
@@ -1010,8 +1011,8 @@ function majRassemblement() {
     const total = p.joueurs.length;
     el.innerHTML = `<div class="resume-partie verre">
       <div class="resume-tete"><span class="titre">${h(p.reglages.nom || 'Partie')}</span><span class="code-partie">${code}</span></div>
-      <div class="resume-prets"><div class="ligne"><span>${art.icone('ok')} Joueurs prêts</span><b>${prets} / ${total}</b></div>
-        <div class="jauge-prets"><i style="width:${total ? Math.round(prets / total * 100) : 0}%"></i></div></div>
+      <div class="resume-prets"><div class="ligne"><span>${art.icone('ok')} Joueurs prêts</span><b>${prets} / ${aPreparer}</b></div>
+        <div class="jauge-prets"><i style="width:${aPreparer ? Math.round(prets / aPreparer * 100) : 0}%"></i></div></div>
       <div class="resume-bloc"><small>Rôles en jeu</small><div class="puces-roles">${puces}</div></div>
       <div class="resume-bloc"><small>Durées</small><div class="resume-regles"><span>${art.icone('soleil')} Débat <b>${r.dureeDebat} s</b></span><span>${art.icone('vote')} Vote <b>${r.dureeVote} s</b></span><span>${art.icone('lune')} Nuit <b>${r.dureeEtapeNuit} s</b></span></div></div>
       ${r.vocal || r.mortsVoientRoles ? `<div class="resume-pied">${r.vocal ? `<span>${art.icone('micro')} Vocal</span>` : ''}${r.mortsVoientRoles ? `<span>${art.icone('crane')} Les morts voient les rôles</span>` : ''}</div>` : ''}
@@ -1069,8 +1070,8 @@ function majRassemblement() {
       <div class="onglets-salon">${[['roles', 'Rôles'], ['regles', 'Règles'], ['acces', `Accès${p.attente?.length ? ` <i class="pastille-n">${p.attente.length}</i>` : ''}`]].map(([k, t]) => `<button data-onglet="${k}" class="${onglet === k ? 'actif' : ''}">${t}</button>`).join('')}</div>
     </div>
     <div class="contenu">${onglet === 'roles' ? pageRoles : onglet === 'regles' ? pageRegles : pageAcces}</div>
-    <div class="pied"><button class="btn braise grand plein" data-h="lancer" ${p.joueurs.length < 5 ? 'disabled' : ''}>Lancer la partie</button>
-      <span class="petit" style="text-align:center">${p.joueurs.length < 5 ? `Encore ${5 - p.joueurs.length} joueur(s) pour commencer` : `${p.joueurs.length} joueurs · ${prets} prêt${prets > 1 ? 's' : ''}`}</span></div></div>`;
+    <div class="pied"><button class="btn braise grand plein" data-h="lancer" ${p.joueurs.length < 5 || prets < aPreparer ? 'disabled' : ''}>Lancer la partie</button>
+      <span class="petit" style="text-align:center">${p.joueurs.length < 5 ? `Encore ${5 - p.joueurs.length} joueur${5 - p.joueurs.length > 1 ? 's' : ''} pour commencer` : prets < aPreparer ? `En attente : ${prets}/${aPreparer} joueurs prêts` : 'Tout le monde est prêt !'}</span></div></div>`;
   $('.contenu', el).scrollTop = garderScroll;
 
   const BORNES = { dureeDebat: [10, 600, 5], dureeVote: [10, 180, 5], dureeEtapeNuit: [5, 120, 5], maxJoueurs: [5, 16, 1] };
