@@ -2,6 +2,7 @@ import * as art from './art.js';
 import * as sons from './sons.js';
 import { Vocal, peripheriques } from './voix.js';
 import { perso, tete } from './perso.js';
+import { ouvrirGarderobe, apparenceLocale, oublierApparenceLocale } from './editeur-perso.js';
 
 // ================= Utilitaires =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -30,7 +31,7 @@ async function faire(evt, data) { const r = await emettre(evt, data); if (!r.ok)
 
 function avatarHTML(j, cls = '') {
   if (j?.avatar) return `<span class="avatar ${cls}"><img src="${h(j.avatar)}" alt="" referrerpolicy="no-referrer" loading="lazy"></span>`;
-  return `<span class="avatar ${cls}">${tete(j?.id || j?.nom || '?')}</span>`;
+  return `<span class="avatar ${cls}">${tete(j?.id || j?.nom || '?', j?.apparence)}</span>`;
 }
 
 // ================= État global =================
@@ -60,7 +61,24 @@ document.addEventListener('click', (e) => {
 async function chargerMoi() {
   const r = await api('/api/moi');
   E.moi = r.utilisateur; E.discordDispo = r.discordDispo; E.roles = r.roles; E.stats = r.stats;
+  // Personnage composé sur l'accueil avant d'avoir un compte : on l'enregistre maintenant
+  const locale = apparenceLocale();
+  if (E.moi && locale) {
+    if (!E.moi.apparence) api('/api/apparence', { apparence: locale }).then(x => { E.moi.apparence = x.apparence; }).catch(() => {});
+    oublierApparenceLocale();
+  }
 }
+
+// ================= Garde-robe =================
+window.ouvrirGarderobe = ouvrirGarderobe;
+addEventListener('apparence', (e) => {
+  toast('Personnage enregistré');
+  if (!E.moi) { const c = $('.defile-persos .perso.centre'); if (c) c.innerHTML = perso('moi', e.detail); return; }
+  E.moi.apparence = e.detail;
+  $$('.avatar-moi').forEach(el => { el.outerHTML = avatarHTML(E.moi, 'avatar-moi'); });
+  const z = $('#reactions'); if (z) z.dataset.v = '';
+  if (E.vue) majReactions();
+});
 
 function connecterSocket() {
   E.socket?.disconnect();
@@ -115,7 +133,7 @@ async function pageAccueil({ lien, code }) {
   app.innerHTML = `<div class="voile"></div><section class="ecran accueil"><div class="accueil-colonne">
     ${art.logo('geant')}
     <p class="accroche">Une nuit de plus. Un loup de plus parmi vous.</p>
-    <div class="defile-persos">${['Ambre', 'Basile', 'Céleste', 'Dorian', 'Elise'].map((n, i) => `<div class="perso ${i === 2 ? 'exp-coucou' : ''}">${perso('accueil-' + n)}</div>`).join('')}</div>
+    <div class="defile-persos">${['Ambre', 'Basile', 'Céleste', 'Dorian', 'Elise'].map((n, i) => `<div class="perso ${i === 2 ? 'exp-coucou centre' : ''}">${i === 2 && apparenceLocale() ? perso('moi', apparenceLocale()) : perso('accueil-' + n)}</div>`).join('')}</div>
     ${resume ? `<div class="invitation-bandeau verre">${avatarHTML({ nom: resume.hote, avatar: resume.avatarHote, id: resume.hote })}
       <div><div class="petit">Tu es invité à rejoindre</div><div class="titre" style="font-size:22px">${h(resume.nom)}</div>
       <div class="petit">${resume.joueurs}/${resume.max} joueurs${resume.vocal ? ' · vocal' : ''}</div></div></div>` : ''}
@@ -127,16 +145,18 @@ async function pageAccueil({ lien, code }) {
         <label class="champ"><span>Jouer en invité</span><input type="text" id="pseudo" maxlength="20" placeholder="Ton pseudo" autocomplete="nickname" required></label>
         <button class="btn braise plein grand" type="submit">${resume ? 'Rejoindre la partie' : 'Entrer'}</button>
       </form>
+      <button class="btn clair plein b-mon-perso" type="button" id="b-mon-perso" style="margin-top:10px">Mon personnage</button>
     </div>
   </div></section>`;
   $('#pseudo').value = memo('dernier', { pseudo: '' }).pseudo || '';
   $('#b-discord')?.addEventListener('click', () => { location.href = '/auth/discord?suite=' + encodeURIComponent(location.pathname); });
+  $('#b-mon-perso').addEventListener('click', () => ouvrirGarderobe());
   $('#f-invite').addEventListener('submit', async (e) => {
     e.preventDefault();
     const pseudo = $('#pseudo').value.trim();
     try {
-      const r = await api('/api/invite', { pseudo });
-      garder('dernier', { pseudo });
+      const r = await api('/api/invite', { pseudo, apparence: apparenceLocale() || undefined });
+      garder('dernier', { pseudo }); oublierApparenceLocale();
       E.moi = r.utilisateur; connecterSocket(); route();
     } catch (err) { toast(err.message, true); }
   });
@@ -147,11 +167,12 @@ function entete() {
   return `<header class="entete">${art.logo()}
     <div style="display:flex;gap:10px;align-items:center">
       <a href="/classement" data-lien class="btn mini clair">Classement</a>
-      <button class="profil-chip verre fonce" id="b-profil">${avatarHTML(u)}<span><span class="nom">${h(u.nom)}</span><br>
+      <button class="btn mini clair b-mon-perso" id="b-mon-perso" type="button">Mon personnage</button>
+      <button class="profil-chip verre fonce" id="b-profil">${avatarHTML(u, 'avatar-moi')}<span><span class="nom">${h(u.nom)}</span><br>
         ${u.type === 'discord' ? `<span class="badge-discord">${art.icone('discord')} Discord</span>` : '<span class="badge-invite">Invité</span>'}</span></button>
     </div></header>`;
 }
-function brancherEntete() { $('#b-profil')?.addEventListener('click', () => modaleReglages()); }
+function brancherEntete() { $('#b-profil')?.addEventListener('click', () => modaleReglages()); $('#b-mon-perso')?.addEventListener('click', () => ouvrirGarderobe()); }
 
 // ================= Lobby =================
 let minuterieLobby = null;
@@ -200,7 +221,7 @@ async function pageLobby() {
       $('#n-ligne').textContent = r.enLigne; $('#n-cours').textContent = r.enCours;
       const f = memo('filtre', { v: 'toutes' }).v;
       const liste = r.parties.filter(p => f === 'vocal' ? p.vocal : f === 'texte' ? !p.vocal : f === 'ouvertes' ? p.phase === 'lobby' && p.joueurs < p.max : true);
-      $('#registre').innerHTML = liste.length ? liste.map(p => `<li>${avatarHTML({ nom: p.hote, avatar: p.avatarHote, id: p.hote })}
+      $('#registre').innerHTML = liste.length ? liste.map(p => `<li>${avatarHTML({ nom: p.hote, avatar: p.avatarHote, id: p.hote, apparence: p.apparenceHote })}
         <div><div class="nom-partie">${h(p.nom)}</div><div class="etiquettes">
           <span class="etiquette">${art.icone('gens')} ${p.joueurs}/${p.max}</span>
           <span class="etiquette">${art.icone(p.vocal ? 'micro' : 'bulle')} ${p.vocal ? 'Vocal' : 'Texte'}</span>
@@ -221,7 +242,7 @@ async function pageClassement() {
   const r = await api('/api/classement').catch(() => ({ classement: [] }));
   app.innerHTML = `<div class="voile"></div><section class="ecran">${entete()}<div class="panneau verre" style="max-width:640px;margin:0 auto">
     <h2>Classement du village</h2><p class="petit">Les victoires de toutes les parties terminées.</p>
-    <ul class="registre">${r.classement.map((u, i) => `<li>${avatarHTML({ nom: u.nom_affiche, avatar: u.avatar, id: u.id })}
+    <ul class="registre">${r.classement.map((u, i) => `<li>${avatarHTML({ nom: u.nom_affiche, avatar: u.avatar, id: u.id, apparence: u.apparence })}
       <div><div class="nom-partie">${i + 1}. ${h(u.nom_affiche)}</div><div class="petit">${u.parties} parties</div></div>
       <b class="titre" style="font-size:26px;color:var(--sang)">${u.victoires}</b></li>`).join('') || '<li class="vide" style="display:block">Aucune partie terminée pour le moment.</li>'}</ul>
     <a class="btn clair" href="/" data-lien>Retour</a></div></section>`;
@@ -398,7 +419,7 @@ function majTable(racine = $('#table'), vue = E.vue) {
     let el = racine.querySelector(`.joueur[data-id="${CSS.escape(j.id)}"]`);
     if (!el) {
       el = document.createElement('div'); el.className = 'joueur'; el.dataset.id = j.id;
-      el.innerHTML = `<div class="anneau-sol"></div><div class="perso">${perso(j.id)}</div><div class="pastilles"></div><div class="jetons"></div><div class="marque"></div><div class="etiquette-nom"></div>`;
+      el.innerHTML = `<div class="anneau-sol"></div><div class="perso">${perso(j.id, j.apparence)}</div><div class="pastilles"></div><div class="jetons"></div><div class="marque"></div><div class="etiquette-nom"></div>`;
       el.addEventListener('click', () => clicMedaillon(j.id));
       el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (E.mode !== 'obs') popoverJoueur(j.id, e.clientX, e.clientY); });
       racine.append(el);
@@ -414,6 +435,9 @@ function majTable(racine = $('#table'), vue = E.vue) {
     el.style.left = pos[i].x + '%'; el.style.top = pos[i].y + '%'; el.style.zIndex = String(Math.round(pos[i].y * 10));
     el.style.setProperty('--taille', taille + 'px'); el.style.setProperty('--couleur-cible', COULEURS_ACTION[typeCible] || '#ffb547');
     const pe = $('.perso', el);
+    const cleApp = JSON.stringify(j.apparence || null);
+    if (el.dataset.app === undefined) el.dataset.app = cleApp;
+    else if (el.dataset.app !== cleApp) { el.dataset.app = cleApp; pe.innerHTML = perso(j.id, j.apparence); }
     const exp = [...pe.classList].filter(c => c.startsWith('exp-'));
     pe.className = 'perso' + (j.vivant ? '' : ' mort') + (dort ? ' dort' : '') + (yeuxLoup ? ' loup-nuit' : '') + (p.hoteId === j.id ? ' hote' : '') +
       (E.parlent.has(j.id) && j.vivant ? ' parle' : '') + (j.vote ? ' vise' : '') + (exp.length ? ' ' + exp.join(' ') : '');
@@ -609,7 +633,7 @@ function majReactions() {
   const moi = E.vue.moi;
   const actif = moi.canalEcriture === 'village' && moi.statut === 'joueur';
   if (z.dataset.v === String(actif)) return; z.dataset.v = String(actif);
-  z.innerHTML = actif ? Object.entries(REACTIONS).map(([k, t]) => `<button data-r="${k}" title="${t}"><span class="perso exp-${k}">${tete(E.moi.id)}</span></button>`).join('') : '';
+  z.innerHTML = actif ? Object.entries(REACTIONS).map(([k, t]) => `<button data-r="${k}" title="${t}"><span class="perso exp-${k}">${tete(E.moi.id, E.moi.apparence)}</span></button>`).join('') : '';
   z.hidden = !actif;
 }
 
@@ -794,6 +818,7 @@ function popoverJoueur(id, cx, cy) {
   d.innerHTML = `<h3>${avatarHTML(j)} <span>${h(j.nom)}${p.hoteId === id ? `<small class="chef">${art.icone('couronne')} Chef de la partie</small>` : ''}</span></h3>
     ${role ? `<p class="petit" style="margin:0 0 6px">${art.sigil(role)} ${h(E.roles[role].nom)}</p>` : ''}
     ${!j.connecte ? '<p class="petit">Déconnecté</p>' : ''}${j.muet ? '<p class="petit">Micro coupé par le chef</p>' : ''}
+    ${id === moi.id ? `<button class="btn mini clair" data-p="garderobe">Modifier mon personnage</button>` : ''}
     ${id !== moi.id && E.vocal?.actif ? `<label class="champ"><span>Volume de sa voix</span><input type="range" min="0" max="1" step="0.05" value="${vol}" data-vol></label>` : ''}
     ${moi.estHote && id !== moi.id ? `<div class="actions-chef">
       <button class="btn mini clair" data-p="muet">${art.icone(j.muet ? 'micro' : 'microOff')} ${j.muet ? 'Réactiver son micro' : 'Couper son micro'}</button>
@@ -808,6 +833,7 @@ function popoverJoueur(id, cx, cy) {
   $('[data-vol]', d)?.addEventListener('input', (e) => E.vocal.volume(id, +e.target.value));
   d.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-p]')?.dataset.p; if (!a) return;
+    if (a === 'garderobe') { fermerPopover(); return ouvrirGarderobe(); }
     if ((a === 'bannir' || a === 'expulser') && !confirm(`${a === 'bannir' ? 'Bannir définitivement' : 'Exclure de la partie'} ${j.nom} ?`)) return;
     await faire('hote', { action: a, id, valeur: a === 'muet' ? !j.muet : undefined }); fermerPopover();
   });
@@ -865,7 +891,7 @@ async function annonceMort({ id, role }) {
   $(`.joueur[data-id="${CSS.escape(id)}"]`)?.classList.add('frappe');
   const e = document.createElement('div'); e.className = 'eclair-rouge'; document.body.append(e); setTimeout(() => e.remove(), 1300);
   const d = document.createElement('div'); d.className = 'annonce-mort';
-  d.innerHTML = `<div class="perso mort">${perso(j.id)}</div><div class="txt">${h(j.nom)} est mort</div><div class="role">${art.sigil(role)} ${h(E.roles[role]?.nom || '')}</div>`;
+  d.innerHTML = `<div class="perso mort">${perso(j.id, j.apparence)}</div><div class="txt">${h(j.nom)} est mort</div><div class="role">${art.sigil(role)} ${h(E.roles[role]?.nom || '')}</div>`;
   document.body.append(d);
   await attendre(4500); d.remove();
   $(`.joueur[data-id="${CSS.escape(id)}"]`)?.classList.remove('frappe');
@@ -901,7 +927,7 @@ function montrerFin() {
     <div class="emblème-fin">${art.carteRole(amour ? 'cupidon' : p.vainqueur === 'loups' ? 'loup' : 'villageois', '')}</div>
     ${camp ? `<div class="resultat ${gagne ? 'victoire' : 'defaite'}">${gagne ? 'Victoire' : 'Défaite'}</div>` : `<div class="resultat victoire">${amour ? 'Les amoureux triomphent' : p.vainqueur === 'loups' ? 'La meute triomphe' : 'Le village est sauvé'}</div>`}
     <div class="sous">${amour ? 'Les deux amoureux sont les derniers survivants.' : p.vainqueur === 'loups' ? 'Les loups-garous ont dévoré le village.' : 'Tous les loups ont été démasqués.'}</div>
-    <div class="equipe">${p.joueurs.map((j, i) => `<div class="qui ${gagnants.has(j.id) ? 'gagnant' : ''} ${j.vivant ? '' : 'mort'}" style="animation-delay:${i * 0.08}s"><span class="perso ${j.vivant ? (gagnants.has(j.id) ? 'exp-rire' : 'exp-triste') : 'mort'}">${perso(j.id)}</span><span>${h(j.nom)}${p.amoureux?.includes(j.id) ? ` <b class="coeur-fin">${art.icone('coeur')}</b>` : ''}</span><em>${h(E.roles[j.role]?.nom || '')}</em></div>`).join('')}</div>
+    <div class="equipe">${p.joueurs.map((j, i) => `<div class="qui ${gagnants.has(j.id) ? 'gagnant' : ''} ${j.vivant ? '' : 'mort'}" style="animation-delay:${i * 0.08}s"><span class="perso ${j.vivant ? (gagnants.has(j.id) ? 'exp-rire' : 'exp-triste') : 'mort'}">${perso(j.id, j.apparence)}</span><span>${h(j.nom)}${p.amoureux?.includes(j.id) ? ` <b class="coeur-fin">${art.icone('coeur')}</b>` : ''}</span><em>${h(E.roles[j.role]?.nom || '')}</em></div>`).join('')}</div>
     ${E.mode === 'obs' ? '' : `<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
       ${moi?.estHote ? '<button class="btn braise" data-f="rejouer">Rejouer avec les mêmes</button><button class="btn" data-f="renouveler">Nouveaux joueurs</button>' : ''}
       <button class="btn clair" data-f="fermer">Voir la place</button></div>`}
