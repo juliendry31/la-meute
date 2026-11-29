@@ -72,6 +72,10 @@ try {
 
   for (const c of clients) assert.ok((await c.emit('voix:rejoindre')).ok);
 
+  const tropTot = await hote.emit('hote', { action: 'lancer' });
+  assert.equal(tropTot.ok, false, 'on ne lance pas tant que tout le monde n\'est pas prêt');
+  for (const c of autres) assert.ok((await c.emit('pret')).ok);
+  etape('tous les joueurs sont prêts (le chef n\'a pas besoin de l\'être)');
   assert.ok((await hote.emit('hote', { action: 'lancer' })).ok);
   await attendreQue(() => hote.vue.partie.phase === 'nuit', 15_000, 'nuit');
   const role = (c) => c.vue.moi.role;

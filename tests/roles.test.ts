@@ -13,6 +13,7 @@ function partie(roles: string[], reglages = {}) {
   const compo: Record<string, number> = {};
   for (const r of roles) if (r !== 'villageois') compo[r] = (compo[r] || 0) + 1;
   p.reglages.compoAuto = false; p.reglages.composition = compo as never;
+  for (const j of p.joueurs) if (j.id !== 'j0') p.basculerPret(j.id);
   p.lancer('j0');
   const tri = (a: { id: string }) => +a.id.slice(1);
   p.joueurs.sort((a, b) => tri(a) - tri(b));
@@ -85,7 +86,7 @@ test('petite fille : lit le chat des loups sans savoir qui écrit', () => {
     assert.equal(p.vue('j0').partie.joueurs.find(j => j.id === 'j1')!.role, undefined);
     assert.throws(() => p.ecrire('j0', 'coucou'), /Silence/);
     assert.equal(p.vue('j2').partie.messages.some(m => m.canal === 'loups'), false);
-    assert.deepEqual(p.voix('j0'), { parler: null, ecouter: [] });
+    assert.deepEqual(p.voix('j0'), { parler: null, ecouter: ['loups'], brouille: true }, 'elle entend les loups, mais brouillés');
   } finally { mock.timers.reset(); }
 });
 
@@ -226,5 +227,35 @@ test("ancien : survit à la première attaque ; tué par le vote, les villageois
     p.agir('j1', 'mordre', 'j3'); finirEtape();
     tick(DUREES_FIXES.aube);
     assert.notEqual(p.phase, 'chasseur', 'le chasseur ne tire plus');
+  } finally { mock.timers.reset(); }
+});
+
+test("nuit : seuls les loups se parlent et se lisent ; la petite fille lit sans noms et entend brouillé", () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['loup', 'loupnoir', 'petitefille', 'voyante', 'villageois', 'villageois', 'villageois']);
+    p.agir('j3', 'voir', 'j4'); finirEtape();
+    assert.equal(p.etape, 'loups');
+    // vocal
+    assert.deepEqual(p.voix('j0'), { parler: 'loups', ecouter: ['loups'] });
+    assert.deepEqual(p.voix('j1'), { parler: 'loups', ecouter: ['loups'] }, 'le loup noir est avec la meute');
+    assert.deepEqual(p.voix('j2'), { parler: null, ecouter: ['loups'], brouille: true });
+    for (const v of ['j3', 'j4', 'j5', 'j6']) assert.deepEqual(p.voix(v), { parler: null, ecouter: [] }, v + ' ne doit rien entendre');
+    // chat
+    p.ecrire('j1', 'On prend le joueur 5');
+    assert.throws(() => p.ecrire('j4', 'je suis réveillé'), /Silence/);
+    const pf = p.vue('j2').partie.messages.filter(m => m.canal === 'loups');
+    assert.equal(pf[0].nom, 'Un loup'); assert.equal(pf[0].auteur, '');
+    assert.equal(p.vue('j0').partie.messages.find(m => m.canal === 'loups')!.nom, 'Joueur 1', 'les loups voient qui écrit');
+    for (const v of ['j3', 'j4']) {
+      const vue = p.vue(v).partie;
+      assert.equal(vue.messages.some(m => m.canal === 'loups'), false, v + ' ne lit pas la meute');
+      assert.equal(vue.joueurs.some(j => j.choixLoup), false, v + ' ne voit pas les votes des loups');
+      assert.equal(vue.joueurs.find(j => j.id === 'j0')!.role, undefined);
+    }
+    assert.equal(p.vue('j2').partie.joueurs.find(j => j.id === 'j0')!.role, undefined, 'la petite fille ne connaît pas les loups');
+    p.agir('j0', 'mordre', 'j5');
+    assert.equal(p.vue('j1').partie.joueurs.find(j => j.id === 'j0')!.choixLoup, 'j5', 'la meute voit les votes des loups');
+    assert.equal(p.vue('j2').partie.joueurs.some(j => j.choixLoup), false);
   } finally { mock.timers.reset(); }
 });

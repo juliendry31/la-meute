@@ -21,7 +21,8 @@ test('partie complète : le village gagne et aucun secret ne fuit', () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   try {
     const { p, bus } = nouvellePartie(6);
-    p.lancer('j0');
+    for (const j of p.joueurs) if (j.id !== 'j0') p.basculerPret(j.id);
+  p.lancer('j0');
     assert.equal(p.phase, 'distribution');
     const roles = p.joueurs.map(j => j.role).sort();
     assert.deepEqual(roles, ['loup', 'sorciere', 'villageois', 'villageois', 'villageois', 'voyante']);
@@ -81,7 +82,8 @@ test('les loups gagnent quand ils égalent le village ; le chasseur tire en mour
   mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   try {
     const { p } = nouvellePartie(8, { compoAuto: false, composition: { loup: 2, chasseur: 1 } });
-    p.lancer('j0');
+    for (const j of p.joueurs) if (j.id !== 'j0') p.basculerPret(j.id);
+  p.lancer('j0');
     tick(DUREES_FIXES.distribution);
     assert.equal(p.etape, 'loups'); // pas de voyante : on passe directement aux loups
     const [l1, l2] = avec(p, 'loup'); const chasseur = avec(p, 'chasseur')[0];
@@ -151,6 +153,7 @@ test('salon : chacun a une place autour du feu et peut se déplacer (pas dans le
   assert.throws(() => p.bouger('j1', NaN, 0));
   assert.throws(() => p.bouger('j1', '0.5' as unknown as number, 0));
   assert.throws(() => p.bouger('inconnu', 0.5, 0.5));
+  for (const j of p.joueurs) if (j.id !== 'j0') p.basculerPret(j.id);
   p.lancer('j0');
   assert.equal(p.vue('j0').partie.joueurs[0].pos, undefined, 'plus de positions libres une fois la partie lancée');
   assert.throws(() => p.bouger('j1', 0.5, 0.5));
