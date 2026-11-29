@@ -40,10 +40,12 @@ function avatarHTML(j, cls = '') {
 const E = {
   moi: null, discordDispo: false, googleDispo: false, roles: {}, succes: [], mesSucces: [], socket: null, vue: null, publique: null,
   vocal: null, parlent: new Set(), code: null, decalage: 0, debutPhase: { cle: '', t: 0 },
-  prefs: memo('prefs', { streamer: false, effets: 0.6, narrateur: 0.9, voixConteur: 'homme' }),
+  prefs: memo('prefs', { streamer: false, effets: 0.6, narrateur: 0, voixConteur: 'homme', narrateurCoupe: 1 }),
   onglet: 'village', lus: {}, finFermee: false, selection: null, mode: 'jeu',
 };
 // Téléphone : son du jeu coupé par défaut (une seule fois), pour ne pas couper le live regardé en même temps
+// Voix du narrateur coupée par défaut (une seule fois : chacun peut la remettre dans les réglages)
+if (!E.prefs.narrateurCoupe) { E.prefs.narrateur = 0; E.prefs.narrateurCoupe = 1; garder('prefs', E.prefs); }
 // Téléphone : version allégée (pas de flou ni d'animations décoratives, feu dessiné au lieu du feu 3D)
 if (sons.TELEPHONE) document.documentElement.classList.add('leger');
 if (sons.TELEPHONE && !E.prefs.sonTelephone) { E.prefs.effets = 0; E.prefs.narrateur = 0; E.prefs.sonTelephone = 1; garder('prefs', E.prefs); }
@@ -466,9 +468,9 @@ function htmlProfil(d, compact = false) {
           <div><b>${st.parties}</b><span>parties</span></div><div><b>${st.victoires}</b><span>victoires</span></div>
           <div><b>${pourcent(st.victoires, st.parties)} %</b><span>de victoires</span></div><div><b>${st.survies}</b><span>survies</span></div>
         </div>
-        <div class="camps">${camps.map(x => `<div class="camp camp-${x.c}"><span>${art.sigil(x.c === 'loups' ? 'loup' : 'villageois')} ${NOMS_CAMPS[x.c]}</span>
+        <div class="camps">${camps.map(x => `<div class="camp camp-${x.c}"><span><span class="mini-carte camp-carte">${art.carteRole(x.c === 'loups' ? 'loup' : 'villageois', '', null, true)}</span> ${NOMS_CAMPS[x.c]}</span>
           <div class="jauge"><i style="width:${pourcent(x.victoires, x.parties)}%"></i></div><small>${x.parties ? `${pourcent(x.victoires, x.parties)} % de victoires sur ${x.parties} partie${x.parties > 1 ? 's' : ''}` : 'Pas encore joué'}</small></div>`).join('')}</div>
-        ${prefere ? `<div class="role-prefere"><span class="ico-role role-${prefere.role}">${art.sigil(prefere.role)}</span><span><small>Rôle le plus joué</small><b>${h(E.roles[prefere.role]?.nom || prefere.role)}</b> · ${prefere.parties} fois</span></div>` : ''}
+        ${prefere ? `<div class="role-prefere"><span class="ico-role carte-ico"><span class="mini-carte">${art.carteRole(prefere.role, '', null, true)}</span></span><span><small>Rôle le plus joué</small><b>${h(E.roles[prefere.role]?.nom || prefere.role)}</b> · ${prefere.parties} fois</span></div>` : ''}
       </div>
       <div class="panneau verre">
         <h3>Succès <span class="compte-succes">${obtenus} / ${d.succes.length}</span></h3>
@@ -477,7 +479,7 @@ function htmlProfil(d, compact = false) {
       </div>
       <div class="panneau verre">
         <h3>Dernières parties</h3>
-        <ul class="dernieres">${d.parties.map(p => `<li class="${p.gagne ? 'gagne' : 'perdu'}"><span class="ico-role role-${p.role}">${art.sigil(p.role)}</span>
+        <ul class="dernieres">${d.parties.map(p => `<li class="${p.gagne ? 'gagne' : 'perdu'}"><span class="ico-role carte-ico"><span class="mini-carte">${art.carteRole(p.role, '', null, true)}</span></span>
           <span><b>${h(E.roles[p.role]?.nom || p.role)}</b><small>${p.joueurs} joueurs · ${depuis(p.fini_le)}${p.survivant ? ' · a survécu' : ''}</small></span>
           <span class="resultat-p">${p.gagne ? 'Victoire' : 'Défaite'}<small>+${p.xp} XP</small></span></li>`).join('') || '<li class="vide" style="display:block">Aucune partie terminée pour le moment.</li>'}</ul>
       </div>
@@ -739,9 +741,17 @@ function majTable(racine = $('#table'), vue = E.vue) {
       (E.parlent.has(j.id) && j.vivant ? ' parle' : '') + (j.vote ? ' vise' : '') + (exp.length ? ' ' + exp.join(' ') : '');
     const votes = comptes[j.id] || [], loups = loupsChoix[j.id] || [];
     el.title = votes.length ? 'Votes : ' + votes.join(', ') : loups.length ? 'Choisi par : ' + loups.join(', ') : j.nom;
-    const pastilles = `${role ? `<span class="pastille role-${role}" title="${h(E.roles[role]?.nom || '')}">${art.sigil(role)}</span>` : ''}${j.muet ? `<span class="pastille" title="Rendu muet par l'hôte">${art.icone('microOff')}</span>` : ''}${p.amoureux?.includes(j.id) && !masque() ? `<span class="pastille amoureux" title="Amoureux">${art.icone('coeur')}</span>` : ''}${p.idiots?.includes(j.id) ? `<span class="pastille" title="Ne vote plus">${art.icone('croix')}</span>` : ''}${j.envoute && !masque() ? `<span class="pastille envoute" title="Envoûté par la flûte">${art.sigil('flute')}</span>` : ''}`;
+    // Rôle connu (loups entre eux, morts, fin de partie) : la vraie carte, en petit à côté du joueur
+    const carteJ = role ? `<span class="carte-joueur" data-role-info="${role}">${art.carteRole(role, E.roles[role]?.nom || '', null, true)}</span>` : '';
+    if (role) el.dataset.roleInfo = role; else delete el.dataset.roleInfo; // survol du joueur : aperçu de son rôle avec la carte
+    if (!$('.carte-j', el)) el.insertAdjacentHTML('beforeend', '<div class="carte-j"></div><div class="vote-pour"></div>');
+    if ($('.carte-j', el).dataset.v !== carteJ) { $('.carte-j', el).innerHTML = carteJ; $('.carte-j', el).dataset.v = carteJ; }
+    const cibleVote = j.vote && j.vivant ? p.joueurs.find(x => x.id === j.vote) : null;
+    const votePour = cibleVote ? `<span class="pour">${art.icone('vote')}<b>${h(cibleVote.nom)}</b></span>` : '';
+    if ($('.vote-pour', el).dataset.v !== votePour) { $('.vote-pour', el).innerHTML = votePour; $('.vote-pour', el).dataset.v = votePour; }
+    const pastilles = `${j.muet ? `<span class="pastille" title="Rendu muet par l'hôte">${art.icone('microOff')}</span>` : ''}${p.amoureux?.includes(j.id) && !masque() ? `<span class="pastille amoureux" title="Amoureux">${art.icone('coeur')}</span>` : ''}${p.idiots?.includes(j.id) ? `<span class="pastille" title="Ne vote plus">${art.icone('croix')}</span>` : ''}${j.envoute && !masque() ? `<span class="pastille envoute" title="Envoûté par la flûte">${art.sigil('flute')}</span>` : ''}`;
     if ($('.pastilles', el).innerHTML !== pastilles) $('.pastilles', el).innerHTML = pastilles;
-    const jetons = `${votes.length ? `<span class="compte">${votes.length}</span>` : ''}${loups.length ? `<span class="compte loup">${loups.length}</span>` : ''}`;
+    const jetons = `${votes.length ? `<span class="compte">${art.icone('vote')}<b>${votes.length}</b><small>vote${votes.length > 1 ? 's' : ''}</small></span>` : ''}${loups.length ? `<span class="compte loup"><b>${loups.length}</b></span>` : ''}`;
     if ($('.jetons', el).dataset.v !== jetons) { $('.jetons', el).innerHTML = jetons; $('.jetons', el).dataset.v = jetons; }
     const marque = choisi ? `<span class="cible-marque">${art.icone(ICONES_ACTION[typeCible] || 'cible')}</span>` : '';
     if ($('.marque', el).dataset.v !== marque) { $('.marque', el).innerHTML = marque; $('.marque', el).dataset.v = marque; }
@@ -927,8 +937,7 @@ function majBasGauche() {
         <button class="btn-ico" id="b-quitter-voix" title="Quitter le vocal">${art.icone('porte')}</button></div>`;
     }
   }
-  // Téléphone : pas de vocal automatique (le micro couperait le son des autres applis, dont le live) ; on le rejoint avec le bouton micro
-  if (p.reglages.vocal && moi.statut === 'joueur' && !E.vocalAuto && !v?.actif && !sons.TELEPHONE) { E.vocalAuto = true; setTimeout(rejoindreVocal, 400); }
+  // Pas de vocal automatique : on le rejoint avec le bouton « Rejoindre le vocal »
   majReactions();
   const pret = p.phase === 'lobby' && moi.statut === 'joueur' && !moi.estHote
     ? `<button class="btn ${p.joueurs.find(j => j.id === moi.id)?.pret ? 'mousse' : 'clair'} bouton-pret" id="b-pret">${art.icone('ok')} ${p.joueurs.find(j => j.id === moi.id)?.pret ? 'Prêt !' : 'Je suis prêt'}</button>` : '';
@@ -984,7 +993,8 @@ function brancherInfobulleRoles() {
     if (el === cible) return; cible = el;
     if (!el) { b.hidden = true; return; }
     const x = el.dataset.roleInfo, d = E.roles?.[x]; if (!d) { b.hidden = true; return; }
-    b.innerHTML = `<div class="tete-info"><span class="carte-info">${art.carteRole(x, '', null, true)}</span><div><b>${h(d.nom)}</b><small class="camp-${d.camp}">${d.camp === 'loups' ? 'Camp des loups' : d.camp === 'solo' ? 'Joue seul' : 'Camp du village'}</small></div></div>
+    const qui = el.classList.contains('joueur') || el.closest('.joueur') ? el.closest('.joueur').querySelector('.etiquette-nom span')?.textContent : '';
+    b.innerHTML = `${qui ? `<div class="qui-info">${h(qui)}</div>` : ''}<div class="tete-info"><span class="carte-info">${art.carteRole(x, '', null, true)}</span><div><b>${h(d.nom)}</b><small class="camp-${d.camp}">${d.camp === 'loups' ? 'Camp des loups' : d.camp === 'solo' ? 'Joue seul' : 'Camp du village'}</small></div></div>
       <p>${h(d.pouvoir)}</p>${d.victoire && d.victoire !== 'Gagne avec le village.' ? `<p class="victoire">${h(d.victoire)}</p>` : ''}`;
     b.hidden = false; placer(el);
   });
@@ -1164,7 +1174,7 @@ function popoverJoueur(id, cx, cy) {
   const vol = E.vocal?.r.volumes[id] ?? 1;
   const role = roleAffiche(j);
   d.innerHTML = `<h3>${avatarHTML(j)} <span>${h(j.nom)}${marqueDiscord(j)}${p.hoteId === id ? `<small class="chef">${art.icone('couronne')} Chef de la partie</small>` : ''}<small class="niv-pop">${badgeNiveau(j.niveau)} Niveau ${j.niveau || 1}</small></span></h3>
-    ${role ? `<p class="petit" style="margin:0 0 6px">${art.sigil(role)} ${h(E.roles[role].nom)}</p>` : ''}
+    ${role ? `<p class="petit role-carte-ligne" style="margin:0 0 6px"><span class="mini-carte">${art.carteRole(role, '', null, true)}</span> ${h(E.roles[role].nom)}</p>` : ''}
     ${!j.connecte ? '<p class="petit">Déconnecté</p>' : ''}${j.muet ? '<p class="petit">Micro coupé par le chef</p>' : ''}
     ${id === moi.id ? `<button class="btn mini clair" data-p="garderobe">Modifier mon personnage</button>` : ''}
     <button class="btn mini clair voir-profil" data-p="profil">${art.icone('oeil')} Voir son profil</button>
@@ -1236,18 +1246,38 @@ function titrePhase(t, sous, mode = 'jour') {
   d.innerHTML = `<div class="boite"><div class="astre">${art.icone(mode === 'nuit' ? 'lune' : 'soleil')}</div><div class="grand">${h(t)}</div><div class="petit-titre">${h(sous)}</div></div>`;
   document.body.append(d); setTimeout(() => d.remove(), 2900);
 }
-async function annonceMort({ id, role }) {
+// Carte qui arrive de dos puis se retourne pour révéler le rôle
+const carteRetournee = (role, delai = 0.9) => `<div class="carte-flip" style="--delai:${delai}s"><div class="interieur"><div class="dos">${art.dosCarte(true)}</div><div class="face">${art.carteRole(role, E.roles[role]?.nom || '', null, true)}</div></div></div>`;
+async function annonceMort({ id, role, cause, par, parRole }) {
   await attendre(500);
   while ($('.titre-phase')) await attendre(150); // on laisse d'abord passer le titre « Jour N »
   const p = E.vue?.partie || E.publique;
   const j = p?.joueurs.find(x => x.id === id); if (!j) return;
-  sons.effets.mort();
+  const nomRole = E.roles[role]?.nom || '';
+  const tireur = cause === 'chasseur' && par ? p.joueurs.find(x => x.id === par) : null;
   $(`.joueur[data-id="${CSS.escape(id)}"]`)?.classList.add('frappe');
-  const e = document.createElement('div'); e.className = 'eclair-rouge'; document.body.append(e); setTimeout(() => e.remove(), 1300);
-  const d = document.createElement('div'); d.className = 'annonce-mort';
-  d.innerHTML = `<div class="perso mort">${perso(j.id, j.apparence)}</div><div class="txt">${h(j.nom)} est mort</div><div class="role">${art.sigil(role)} ${h(E.roles[role]?.nom || '')}</div>`;
-  document.body.append(d);
-  await attendre(4500); d.remove();
+  const d = document.createElement('div');
+  if (tireur) {
+    // Le chasseur tire : sa carte à gauche, le coup de feu, la victime à droite dont la carte se retourne
+    d.className = 'happening chasseur';
+    d.innerHTML = `<div class="bandeau-happening">Le chasseur tire !</div>
+      <div class="scene-happening">
+        <div class="cote-h gauche"><div class="carte-h">${art.carteRole('chasseur', 'Chasseur', null, true)}</div><div class="perso">${perso(tireur.id, tireur.apparence)}</div><b>${h(tireur.nom)}</b></div>
+        <div class="tir"><i class="balle"></i><i class="eclat"></i></div>
+        <div class="cote-h droite"><div class="perso mort">${perso(j.id, j.apparence)}</div><b>${h(j.nom)}</b>${carteRetournee(role, 2.2)}<em class="nom-role" style="--delai:3s">${h(nomRole)}</em></div>
+      </div>`;
+    document.body.append(d);
+    setTimeout(() => { sons.effets.mort(); const e = document.createElement('div'); e.className = 'eclair-blanc'; document.body.append(e); setTimeout(() => e.remove(), 700); }, 1300);
+    await attendre(6500);
+  } else {
+    sons.effets.mort();
+    const e = document.createElement('div'); e.className = 'eclair-rouge'; document.body.append(e); setTimeout(() => e.remove(), 1300);
+    d.className = 'annonce-mort';
+    d.innerHTML = `<div class="perso mort">${perso(j.id, j.apparence)}</div><div class="txt">${h(j.nom)} est mort</div>${carteRetournee(role)}<div class="role nom-role" style="--delai:1.9s">${h(nomRole)}</div>`;
+    document.body.append(d);
+    await attendre(5200);
+  }
+  d.classList.add('sortie'); await attendre(350); d.remove();
   $(`.joueur[data-id="${CSS.escape(id)}"]`)?.classList.remove('frappe');
 }
 
@@ -1281,13 +1311,16 @@ function montrerFin() {
     <div class="emblème-fin">${art.carteRole(flute ? 'flute' : amour ? 'cupidon' : p.vainqueur === 'loups' ? 'loup' : 'villageois', '')}</div>
     ${camp ? `<div class="resultat ${gagne ? 'victoire' : 'defaite'}">${gagne ? 'Victoire' : 'Défaite'}</div>` : `<div class="resultat victoire">${flute ? 'Le joueur de flûte triomphe' : amour ? 'Les amoureux triomphent' : p.vainqueur === 'loups' ? 'La meute triomphe' : 'Le village est sauvé'}</div>`}
     <div class="sous">${flute ? 'Tout le village est envoûté par sa mélodie.' : amour ? 'Les deux amoureux sont les derniers survivants.' : p.vainqueur === 'loups' ? 'Les loups-garous ont dévoré le village.' : 'Tous les loups ont été démasqués.'}</div>
-    <div class="equipe">${p.joueurs.map((j, i) => `<div class="qui ${gagnants.has(j.id) ? 'gagnant' : ''} ${j.vivant ? '' : 'mort'}" style="animation-delay:${i * 0.08}s"><span class="perso ${j.vivant ? (gagnants.has(j.id) ? 'exp-rire' : 'exp-triste') : 'mort'}">${perso(j.id, j.apparence)}</span><span>${h(j.nom)}${p.amoureux?.includes(j.id) ? ` <b class="coeur-fin">${art.icone('coeur')}</b>` : ''}</span><em>${h(E.roles[j.role]?.nom || '')}</em></div>`).join('')}</div>
+    <div class="equipe">${p.joueurs.map((j, i) => `<div class="qui ${gagnants.has(j.id) ? 'gagnant' : ''} ${j.vivant ? '' : 'mort'}" style="animation-delay:${i * 0.08}s"><span class="perso ${j.vivant ? (gagnants.has(j.id) ? 'exp-rire' : 'exp-triste') : 'mort'}">${perso(j.id, j.apparence)}</span><span class="carte-fin" style="animation-delay:${0.4 + i * 0.08}s">${j.role ? art.carteRole(j.role, E.roles[j.role]?.nom || '', null, true) : art.dosCarte(true)}</span><span class="nom-fin">${h(j.nom)}${p.amoureux?.includes(j.id) ? ` <b class="coeur-fin">${art.icone('coeur')}</b>` : ''}</span><em>${h(E.roles[j.role]?.nom || '')}</em></div>`).join('')}</div>
+    ${p.finPhase ? `<div class="retour-salon">Retour au salon dans <b data-retour>${Math.max(0, Math.ceil((p.finPhase - Date.now() - (E.decalage || 0)) / 1000))}</b> s</div>` : ''}
     ${E.mode === 'obs' ? '' : `<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
       ${moi?.estHote ? '<button class="btn braise" data-f="rejouer">Rejouer avec les mêmes</button><button class="btn" data-f="renouveler">Nouveaux joueurs</button>' : ''}
       <button class="btn clair" data-f="fermer">Voir la place</button></div>`}
   </div>`;
   document.body.append(d);
   if (gagne || !camp) confettis();
+  // Compte à rebours du retour au salon
+  const tic = setInterval(() => { const b = $('[data-retour]', d); if (!b || !d.isConnected) return clearInterval(tic); b.textContent = Math.max(0, Math.ceil((p.finPhase - Date.now() - (E.decalage || 0)) / 1000)); }, 500);
   d.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-f]')?.dataset.f; if (!a) return;
     if (a === 'fermer') { E.finFermee = true; d.remove(); return; }

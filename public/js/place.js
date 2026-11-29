@@ -5,6 +5,12 @@
 // Coordonnées au sol : 1 = rayon du cercle des joueurs, feu en (0, 0), z vers le spectateur.
 
 export const PLACE = { min: 0.3, max: 1.08 }; // mêmes bornes que le serveur (server/engine/game.ts)
+// Placement en partie : tout le cercle sauf une trouée derrière le feu (demi-angle « trou », en radians)
+export const placeJeu = (i, n, trou = 0) => {
+  if (!trou) return placeCercle(i, n);
+  const a = Math.PI * 1.5 + trou + ((i + 0.5) / Math.max(1, n)) * (Math.PI * 2 - 2 * trou);
+  return { x: Math.cos(a), z: Math.sin(a) };
+};
 export const placeCercle = (i, n) => {
   // Décalage pour que personne ne se tienne pile derrière le feu (ni pile devant) : demi-cran si pair, quart de cran si impair
   const d = n % 2 ? 0.25 : 0.5;
@@ -74,7 +80,8 @@ export class Place {
   }
 
   async chargerFeu() {
-    if (this.leger || !webglDispo()) return; // téléphone : le feu dessiné suffit, bien plus léger
+    // Feu dessiné partout (même style cartoon que les persos) ; le feu 3D reste disponible avec ?feu3d dans l'adresse
+    if (this.leger || !webglDispo() || !/[?&]feu3d\b/.test(location.search)) return;
     try {
       const { Feu3D } = await import('./feu3d.js');
       if (this.detruit) return;
@@ -88,7 +95,7 @@ export class Place {
   // ---------- Caméra ----------
   recadrer() { this.sale = true; }
 
-  calculer() {
+  calculer(echelle = 1, profond = 0) {
     const t = this.table, r = t.getBoundingClientRect();
     if (!r.width || !r.height || !t.offsetWidth) return null;
     const W = innerWidth, H = innerHeight;
@@ -96,7 +103,8 @@ export class Place {
     const n = Math.max(this.n, 5);
     const zl = r.left, zr = r.right, zt = r.top, zb = r.bottom, zw = r.width, zh = r.height;
     const fN = n <= 6 ? 1 : n <= 9 ? 0.9 : n <= 12 ? 0.8 : 0.72;
-    let Tf = clamp(Math.min(zh * 0.3, zw * 0.19), 64 * k, 215 * k) * fN; // hauteur d'un perso au premier rang
+    const Tf0 = clamp(Math.min(zh * 0.3, zw * 0.19), 64 * k, 215 * k) * fN; // hauteur d'un perso au premier rang (taille normale)
+    let Tf = Tf0 * echelle; // persos réduits si besoin, le cercle garde sa largeur
     const yf = zb - clamp(zh * 0.06, 22 * k, 42 * k);                      // pieds du premier rang (étiquette dessous)
     // Décor peint (couverture de l'écran)
     const S = Math.max(W / IMG.w, H / IMG.h);
@@ -106,9 +114,10 @@ export class Place {
     const rho = mobile ? 0.66 : 0.56; // taille au fond / taille devant
     let largeur = 0, yb = 0, yh = 0, decor = { dy: 0, s: 1 };
     for (let essai = 0; essai < 3; essai++) {
-      largeur = Math.min(zw - Tf * 0.95 - 28 * k, Tf * (2.5 + 0.3 * n));
+      largeur = Math.min(zw - Tf * 0.95 - 28 * k, Tf0 * (2.5 + 0.3 * n));
       // Sol peint assez haut : le cercle s'y pose. Sinon (téléphone), cercle plus rond et peinture remontée.
-      const V = yf - (sol0 + 6) >= largeur * 0.2 ? clamp(yf - (sol0 + 6), largeur * 0.2, largeur * 0.34) : largeur * (mobile ? 0.44 : 0.3);
+      let V = yf - (sol0 + 6) >= largeur * 0.2 ? clamp(yf - (sol0 + 6), largeur * 0.2, largeur * 0.34) : largeur * (mobile ? 0.44 : 0.3);
+      if (profond) V = Math.max(V, largeur * profond); // cercle plus profond : les rangs se séparent en hauteur (écrans en hauteur)
       yb = yf - V;
       // le fond du cercle doit laisser voir les têtes sous le bandeau du haut
       if (yb - Tf * rho < zt + 6 * k) { Tf = (yb - zt - 6 * k) / rho; continue; }
@@ -144,7 +153,119 @@ export class Place {
     // Partie pavée visible entre les sapins, en coordonnées écran (même calage que la peinture, transformation mobile comprise)
     const ox0 = (W - IMG.w * S) / 2, ech = (x) => W / 2 + (x - W / 2) * decor.s;
     const pave = { g: ech(ox0 + BORDS.g * IMG.w * S), d: ech(ox0 + BORDS.d * IMG.w * S) };
-    return { ...C, ox: r.left, oy: r.top, k, decor, mobile, pave };
+    return { ...C, ox: r.left, oy: r.top, k, decor, mobile, pave, zone: { l: zl, r: zr, t: zt, b: zb }, echelle, profond };
+  }
+
+  // Cherche la mise en place où personne n'est caché : taille des persos, profondeur du cercle, trouée derrière le feu
+  mettreEnPlace() {
+    const n = this.etats.size;
+    if (this.salon || n < 2) { const L = this.calculer(); if (L) L.trou = 0; return L; }
+    const t = this.table.getBoundingClientRect();
+    const enHauteur = t.height > t.width * 0.85;
+    const hauts = enHauteur ? [0, 0.55, 0.75, 0.95] : [0, 0.42, 0.6];
+    const obstacles = ['#bas-gauche .ma-carte', '#bas-gauche .commandes-voix', '#cote', '.jeu .consigne', '#enseigne .hud-phase', '.jeu .sous-titre']
+      .map(q => document.querySelector(q)).filter(el => el && el.offsetParent).map(el => el.getBoundingClientRect()).filter(b => b.width && b.height);
+    let meilleur = null;
+    for (let ech = 1; ech >= 0.4; ech *= 0.92) {
+      for (const haut of hauts) {
+        const L = this.calculer(ech, haut); if (!L) return null;
+        for (const trou of [0, 0.3, 0.45, 0.6, 0.75, 0.9]) {
+          L.trou = trou;
+          const c = this.conflits(L, trou, obstacles);
+          if (!meilleur || c < meilleur.c) meilleur = { L, c };
+          if (!c) return L;
+        }
+      }
+    }
+    return meilleur.L;
+  }
+
+  // Boîtes à l'écran d'un perso posé en (x, z) : silhouette, points tête/corps, étiquette du pseudo
+  boites(L, x, z, id) {
+    const Z = L.Zc - z, s = L.f / Z;
+    const px = L.cx + L.f * x / Z, py = L.yh + L.f * L.Hc / Z;
+    const h = L.hp * s, w = h / RATIO_PERSO, haut = py - w * PIED;
+    const el = this.etats.get(id)?.el?.querySelector('.etiquette-nom');
+    const lw = (el?.offsetWidth || 100) * L.k, lh = (el?.offsetHeight || 24) * L.k;
+    return {
+      x: px, y: py,
+      perso: { l: px - w * 0.44, r: px + w * 0.44, t: haut + h * 0.04, b: py },
+      tete: [px, haut + h * 0.22], corps: [px, haut + h * 0.55],
+      nom: { l: px - lw / 2, r: px + lw / 2, t: py + 0.05 * w, b: py + 0.05 * w + lh },
+    };
+  }
+
+  conflits(L, trou, obstacles = []) {
+    const ids = [...this.etats.keys()], n = ids.length;
+    const bs = ids.map((id, i) => { const c = placeJeu(i, n, trou); return this.boites(L, c.x, c.z, id); });
+    return this.compter(L, bs, obstacles);
+  }
+
+  compter(L, bs, obstacles = [], feu = true) {
+    const dans = (p, r) => p[0] > r.l && p[0] < r.r && p[1] > r.t && p[1] < r.b;
+    const croise = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2;
+    const centre = (r) => [(r.l + r.r) / 2, (r.t + r.b) / 2];
+    // Feu : boîte des flammes à l'écran
+    let F = null;
+    if (feu) {
+      const e = clamp(L.hp / 0.3, 0.75, 1.35), P = (x, z, y) => { const Z = L.Zc - z; return [L.cx + L.f * x / Z, L.yh + L.f * (L.Hc - y) / Z]; };
+      const b = P(0, 0, 0), hautF = P(0, 0, 1.25 * e), g = P(-0.36 * e, 0, 0), d = P(0.36 * e, 0, 0);
+      F = { l: g[0], r: d[0], t: hautF[1], b: b[1] };
+    }
+    const Z = L.zone; let c = 0; const R = this.debug ? (this.raisons = []) : null;
+    const k = (m) => { c++; if (R) R.push(m); };
+    for (let i = 0; i < bs.length; i++) {
+      const a = bs[i];
+      for (const p of [a.tete, a.corps, centre(a.nom)]) if (p[0] < Z.l + 4 || p[0] > Z.r - 4 || p[1] < Z.t + 4 || p[1] > Z.b + 6) k(i + ' hors zone');
+      if (a.nom.l < Z.l || a.nom.r > Z.r) k(i + ' nom hors bord');
+      obstacles.forEach((o, n) => { if (dans(a.tete, o) || dans(a.corps, o) || croise(a.nom, o)) k(i + ' obstacle ' + n); });
+      if (F && a.y < F.b && (dans(a.tete, F) || dans(a.corps, F))) k(i + ' feu');
+      for (let j = 0; j < bs.length; j++) {
+        if (j === i) continue;
+        const b = bs[j];
+        if (j > i && croise(a.nom, b.nom)) k(i + ' nom/nom ' + j);
+        if (b.y > a.y) { // b est devant a
+          const cn = centre(a.nom), q = (a.nom.r - a.nom.l) * 0.3;
+          if (dans(a.tete, b.perso) || dans(a.corps, b.perso) || dans(cn, b.perso) || dans([cn[0] - q, cn[1]], b.perso) || dans([cn[0] + q, cn[1]], b.perso)) k(i + ' caché par ' + j);
+          if (dans(a.tete, b.nom) || dans(a.corps, b.nom)) k(i + ' sous le nom de ' + j);
+        }
+      }
+    }
+    return c;
+  }
+
+  // Salon : les persos qui se cachent les uns les autres (ou derrière le feu) s'écartent un peu, à l'affichage seulement
+  ecarter() {
+    const L = this.L; if (!L) return;
+    const es = [...this.etats.entries()];
+    for (const [, e] of es) { e.gx = e.tx; e.gz = e.tz; }
+    if (!this.salon || es.length < 2) return;
+    const moi = typeof this.moi === 'function' ? this.moi() : this.moi;
+    const pas = 0.035;
+    for (let it = 0; it < 40; it++) {
+      const bs = es.map(([id, e]) => this.boites(L, e.gx, e.gz, id));
+      let bouge = false;
+      const pousser = ([id, e], dx) => { if (id === moi) return; const b = this.borneMarche(e.gx + dx, e.gz); e.gx = b.x; e.gz = b.z; bouge = true; };
+      const dans = (p, r) => p[0] > r.l && p[0] < r.r && p[1] > r.t && p[1] < r.b;
+      const croise = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2;
+      for (let i = 0; i < es.length; i++) for (let j = 0; j < es.length; j++) {
+        if (i === j) continue;
+        const a = bs[i], b = bs[j];
+        const gene = (b.y > a.y && (dans(a.tete, b.perso) || dans(a.corps, b.perso) || croise(a.nom, b.nom))) || (j > i && croise(a.nom, b.nom));
+        if (!gene) continue;
+        let sens = Math.sign(es[i][1].gx - es[j][1].gx) || (i < j ? -1 : 1);
+        if (es[j][0] === moi) pousser(es[i], sens * pas * 2);
+        else if (es[i][0] === moi) pousser(es[j], -sens * pas * 2);
+        else { pousser(es[i], sens * pas); pousser(es[j], -sens * pas); }
+      }
+      // derrière le feu : on se décale sur le côté
+      const e = clamp(L.hp / 0.3, 0.75, 1.35);
+      for (let i = 0; i < es.length; i++) {
+        const [id, st] = es[i];
+        if (st.gz < 0 && Math.abs(st.gx) < 0.42 * e + 0.25 * L.hp / RATIO_PERSO) { pousser(es[i], (Math.sign(st.gx) || (i % 2 ? 1 : -1)) * pas); }
+      }
+      if (!bouge) break;
+    }
   }
 
   projeter(x, z, y = 0) {
@@ -180,10 +301,11 @@ export class Place {
     const vus = new Set();
     joueurs.forEach((j, i) => {
       vus.add(j.id);
-      const c = this.salon && j.pos ? j.pos : placeCercle(i, joueurs.length);
+      const c = this.salon && j.pos ? j.pos : placeJeu(i, joueurs.length, this.L?.trou || 0);
       let e = this.etats.get(j.id);
       const el = this.table.querySelector(`.joueur[data-id="${CSS.escape(j.id)}"]`);
-      if (!e) { e = { x: c.x, z: c.z, tx: c.x, tz: c.z, gauche: false }; this.etats.set(j.id, e); }
+      if (!e) { e = { x: c.x, z: c.z, tx: c.x, tz: c.z, gx: c.x, gz: c.z, gauche: false }; this.etats.set(j.id, e); }
+      e.i = i;
       if (e.el !== el) {
         e.el = el;
         if (el && !el.querySelector('.ombre-sol')) el.insertAdjacentHTML('afterbegin', '<div class="ombre-portee"></div><div class="ombre-sol"></div>');
@@ -192,13 +314,15 @@ export class Place {
       e.mort = !j.vivant;
     });
     for (const id of [...this.etats.keys()]) if (!vus.has(id)) this.etats.delete(id);
-    this.sale = true;
+    if (this.salon !== this._salonAvant) { this._salonAvant = this.salon; this.sale = true; }
+    this.ecarter();
   }
 
   // Déplacement immédiat (optimiste) de mon personnage
   allerA(id, pos) {
     const e = this.etats.get(id); if (!e) return;
     e.tx = pos.x; e.tz = pos.z; e.local = performance.now();
+    this.ecarter();
   }
 
   clic(e) {
@@ -217,13 +341,14 @@ export class Place {
 
   // Avance d'un pas ; contourne le feu au lieu de le traverser
   marcher(e, dt) {
-    const dx = e.tx - e.x, dz = e.tz - e.z, d = Math.hypot(dx, dz);
-    if (d < 0.003) { e.x = e.tx; e.z = e.tz; return false; }
+    const gx = e.gx ?? e.tx, gz = e.gz ?? e.tz;
+    const dx = gx - e.x, dz = gz - e.z, d = Math.hypot(dx, dz);
+    if (d < 0.003) { e.x = gx; e.z = gz; return false; }
     const pas = Math.min(d, VITESSE * dt);
     let ux = dx / d, uz = dz / d;
     let nx = e.x + ux * pas, nz = e.z + uz * pas;
     const rmin = PLACE.min * 0.98;
-    if (Math.hypot(nx, nz) < rmin && Math.hypot(e.tx, e.tz) >= rmin) {
+    if (Math.hypot(nx, nz) < rmin && Math.hypot(gx, gz) >= rmin) {
       const r0 = Math.hypot(e.x, e.z) || 1e-3;
       let tx = -e.z / r0, tz = e.x / r0; // tangente
       if (tx * ux + tz * uz < 0) { tx = -tx; tz = -tz; }
@@ -313,9 +438,14 @@ export class Place {
     if (Math.abs(this.nuit - this.nuitCible) < 0.002) this.nuit = this.nuitCible;
     const lumiereChange = Math.abs(this.nuit - avantNuit) > 0.0005;
     if (this.sale) {
-      const L = this.calculer();
+      const L = this.mettreEnPlace();
       if (L) {
+        const trouAvant = this.L?.trou;
         this.L = L; this.sale = false;
+        if (!this.salon) {
+          const n = this.etats.size;
+          for (const e of this.etats.values()) { const c = placeJeu(e.i ?? 0, n, L.trou || 0); e.tx = e.gx = c.x; e.tz = e.gz = c.z; if (trouAvant === undefined) { e.x = c.x; e.z = c.z; } }
+        } else this.ecarter();
         if (this.decor?.isConnected) {
           const decale = L.decor.s !== 1 || !!L.decor.dy;
           this.decor.style.transform = decale ? `translateY(${L.decor.dy.toFixed(1)}px) scale(${L.decor.s.toFixed(4)})` : '';
