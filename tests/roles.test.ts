@@ -136,3 +136,76 @@ test('idiot du village : épargné au vote, révélé, ne vote plus', () => {
     assert.throws(() => p.agir('j0', 'voter', 'j1'), /droit de vote/);
   } finally { mock.timers.reset(); }
 });
+
+test('voleur : vole un rôle la première nuit, la victime devient villageoise', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['voleur', 'loup', 'voyante', 'villageois', 'villageois', 'villageois']);
+    assert.equal(p.etape, 'voleur');
+    assert.equal(p.vue('j0').partie.action?.type, 'voler');
+    assert.throws(() => p.agir('j0', 'voler', 'j0'), /autre joueur/);
+    p.agir('j0', 'voler', 'j2');
+    assert.equal(p.joueur('j0')!.role, 'voyante');
+    assert.equal(p.joueur('j2')!.role, 'villageois');
+    assert.match(p.vue('j2').partie.secrets.at(-1)!.texte, /Villageois/);
+    finirEtape();
+    assert.equal(p.etape, 'voyante');
+    assert.equal(p.vue('j0').partie.action?.type, 'voir', "le voleur agit avec son nouveau rôle la même nuit");
+  } finally { mock.timers.reset(); }
+});
+
+test('voleur : peut ne rien voler, et ne se réveille plus ensuite', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['voleur', 'loup', 'villageois', 'villageois', 'villageois', 'villageois']);
+    p.agir('j0', 'passer'); finirEtape();
+    assert.equal(p.joueur('j0')!.role, 'voleur');
+    assert.equal(p.etape, 'loups');
+    p.agir('j1', 'mordre', 'j2'); finirEtape();
+    tick(DUREES_FIXES.aube); tick(20); tick(20); tick(DUREES_FIXES.verdict);
+    assert.equal(p.etape, 'loups', 'la deuxième nuit, le voleur ne se réveille plus');
+  } finally { mock.timers.reset(); }
+});
+
+test('loup noir : chasse avec la meute et peut infecter la victime une fois', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['loupnoir', 'loup', 'voyante', 'villageois', 'villageois', 'villageois', 'villageois']);
+    assert.equal(p.etape, 'voyante'); p.agir('j2', 'voir', 'j1'); finirEtape();
+    assert.equal(p.etape, 'loups');
+    assert.equal(p.vue('j0').partie.action?.type, 'mordre');
+    assert.equal(p.vue('j0').partie.joueurs.find(j => j.id === 'j1')!.role, 'loup', 'le loup noir connaît la meute');
+    p.agir('j0', 'mordre', 'j3'); p.agir('j1', 'mordre', 'j3'); finirEtape();
+    assert.equal(p.etape, 'loupnoir');
+    assert.throws(() => p.agir('j0', 'infecter', 'j4'), /victime/);
+    p.agir('j0', 'infecter', 'j3'); finirEtape();
+    assert.equal(p.joueur('j3')!.role, 'loup');
+    assert.equal(p.joueur('j3')!.vivant, true, "l'infecté ne meurt pas");
+    tick(DUREES_FIXES.aube); tick(20); tick(20); tick(DUREES_FIXES.verdict);
+    p.agir('j2', 'voir', 'j0'); finirEtape();
+    p.agir('j0', 'mordre', 'j4'); p.agir('j1', 'mordre', 'j4'); p.agir('j3', 'mordre', 'j4'); finirEtape();
+    assert.notEqual(p.etape, 'loupnoir', "l'infection ne sert qu'une fois");
+  } finally { mock.timers.reset(); }
+});
+
+test('joueur de flûte : envoûte deux joueurs par nuit et gagne seul', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['flute', 'loup', 'villageois', 'villageois', 'villageois']);
+    p.agir('j1', 'mordre', 'j2'); finirEtape();
+    assert.equal(p.etape, 'flute');
+    assert.equal(p.vue('j0').partie.action?.type, 'charmer');
+    p.agir('j0', 'charmer', 'j3'); p.agir('j0', 'charmer', 'j4'); finirEtape();
+    assert.deepEqual([...p.envoutes].sort(), ['j3', 'j4']);
+    assert.equal(p.vue('j3').partie.joueurs.find(j => j.id === 'j4')!.envoute, true, 'les envoûtés se reconnaissent');
+    assert.equal(p.vue('j1').partie.joueurs.find(j => j.id === 'j4')!.envoute, undefined);
+    // jour : le village élimine le loup ; reste le flûtiste et deux envoûtés
+    tick(DUREES_FIXES.aube); tick(20);
+    for (const v of ['j0', 'j3', 'j4']) p.agir(v, 'voter', 'j1');
+    tick(20); tick(DUREES_FIXES.verdict);
+    assert.equal(p.phase, 'fin');
+    assert.equal(p.vainqueur, 'flute');
+    assert.equal(p.gagne(p.joueur('j0')!), true);
+    assert.equal(p.gagne(p.joueur('j3')!), false);
+  } finally { mock.timers.reset(); }
+});

@@ -134,3 +134,25 @@ test('le vocal respecte le mute de l\'hôte et le réglage textuel', () => {
   p.majReglages('j0', { vocal: false });
   assert.deepEqual(p.voix('j1'), { parler: null, ecouter: [] });
 });
+
+test('salon : chacun a une place autour du feu et peut se déplacer (pas dans le feu)', () => {
+  const { p } = nouvellePartie(5);
+  const pos = () => Object.fromEntries(p.vue('j0').partie.joueurs.map(j => [j.id, j.pos]));
+  const depart = pos();
+  for (const q of Object.values(depart)) { assert.ok(q); assert.ok(Math.abs(Math.hypot(q!.x, q!.z) - 1) < 0.01); }
+  assert.equal(new Set(Object.values(depart).map(q => q!.x + ',' + q!.z)).size, 5, 'places distinctes');
+  p.bouger('j1', 0.5, 0.2);
+  assert.deepEqual(pos().j1, { x: 0.5, z: 0.2 });
+  assert.deepEqual(p.vuePublique().joueurs.find(j => j.id === 'j1')!.pos, { x: 0.5, z: 0.2 });
+  p.bouger('j1', 0.01, 0); // dans le feu : repoussé au bord
+  assert.ok(Math.abs(Math.hypot(pos().j1!.x, pos().j1!.z) - 0.3) < 0.01);
+  p.bouger('j1', 0, 2); // trop loin : ramené sur la place
+  assert.ok(Math.hypot(pos().j1!.x, pos().j1!.z) <= 1.081);
+  assert.throws(() => p.bouger('j1', NaN, 0));
+  assert.throws(() => p.bouger('j1', '0.5' as unknown as number, 0));
+  assert.throws(() => p.bouger('inconnu', 0.5, 0.5));
+  p.lancer('j0');
+  assert.equal(p.vue('j0').partie.joueurs[0].pos, undefined, 'plus de positions libres une fois la partie lancée');
+  assert.throws(() => p.bouger('j1', 0.5, 0.5));
+  p.detruire();
+});
