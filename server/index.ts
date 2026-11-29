@@ -7,6 +7,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import QRCode from 'qrcode';
 import { config, securise } from './config.ts';
+import { pseudoInterdit } from './pseudos.ts';
 import * as db from './db.ts';
 import { Partie, ErreurJeu, Membre, Reglages } from './engine/game.ts';
 import { ROLES } from './engine/roles.ts';
@@ -64,6 +65,7 @@ app.post('/api/invite', async (req, res) => {
   if (!limite('inv:' + ipDe(req), 30, 60_000)) return res.status(429).json({ erreur: 'Trop de tentatives, réessaie dans une minute.' });
   const pseudo = String(req.body?.pseudo || '').replace(/\s+/g, ' ').trim();
   if (!PSEUDO_OK.test(pseudo)) return res.status(400).json({ erreur: 'Choisis un pseudo de 2 à 20 caractères (lettres, chiffres, espaces, - _ .).' });
+  if (pseudoInterdit(pseudo)) return res.status(400).json({ erreur: 'Ce pseudo n\'est pas autorisé. Choisis-en un autre.' });
   const u = await db.creerInvite(pseudo);
   res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).json({ utilisateur: publicUtilisateur(u) });
 });
@@ -103,7 +105,9 @@ app.get('/auth/discord/retour', async (req, res) => {
     if (!r.ok) throw new Error('profil ' + r.status);
     const d = await r.json() as { id: string; username: string; global_name: string | null; avatar: string | null };
     const avatar = d.avatar ? `https://cdn.discordapp.com/avatars/${d.id}/${d.avatar}.png?size=128` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(d.id) >> 22n) % 6n)}.png`;
-    const u = await db.upsertDiscord({ discord_id: d.id, pseudo: d.username, nom_affiche: (d.global_name || d.username).slice(0, 32), avatar });
+    let nomDiscord = (d.global_name || d.username).slice(0, 32);
+    if (pseudoInterdit(nomDiscord)) nomDiscord = 'Villageois ' + String(d.id).slice(-4);
+    const u = await db.upsertDiscord({ discord_id: d.id, pseudo: d.username, nom_affiche: nomDiscord, avatar });
     res.clearCookie('lm_etat', { path: '/' });
     res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).redirect(info.suite);
   } catch (e) {
