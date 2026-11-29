@@ -638,7 +638,7 @@ function hudHTML(p, cache) {
     const n = p.joueurs.length, max = p.reglages?.maxJoueurs || n, pr = p.joueurs.filter(j => j.pret).length;
     return `<div class="hud-phase hud-salon verre jour"><div class="icone-phase">${art.icone('feu')}</div>
       <div class="textes"><div class="phase">Rassemblement</div>
-        <div class="stats-salon"><span class="stat"><b>${n}</b>/${max} joueurs</span><span class="stat pret ${pr && pr === n ? 'tous' : ''}">${art.icone('ok')}<b>${pr}</b>/${n} prêts</span></div>
+        <div class="stats-salon"><span class="stat"><span class="txt"><b>${n}</b>/${max} joueurs</span></span><span class="stat pret ${pr && pr === n ? 'tous' : ''}">${art.icone('ok')}<span class="txt"><b>${pr}</b>/${n} prêt${n > 1 ? 's' : ''}</span></span></div>
         <div class="jauge-salon"><i style="width:${n ? Math.round(pr / n * 100) : 0}%"></i></div></div></div>`;
   }
   return `<div class="hud-phase verre ${mode}"><div class="icone-phase">${art.icone(ico)}</div>
@@ -1373,7 +1373,7 @@ async function modaleReglages() {
       const bouton = e.target.closest('[data-a]');
       if (test) { test.stop(); test = null; bouton.innerHTML = `${art.icone('micro')} Tester (tu t'entends en retour)`; return; }
       try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: vr.entree ? { exact: vr.entree } : undefined, noiseSuppression: true, echoCancellation: true, autoGainControl: true } });
+        const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: vr.entree ? { exact: vr.entree } : undefined, noiseSuppression: true, echoCancellation: true, autoGainControl: false } });
         const c = new AudioContext(), an = c.createAnalyser(); const src = c.createMediaStreamSource(s); src.connect(an); const b = new Float32Array(512);
         // Retour : tu entends ta propre voix (léger décalage pour éviter l'effet Larsen)
         const retard = c.createDelay(1); retard.delayTime.value = 0.18; const g = c.createGain(); g.gain.value = 0.9;

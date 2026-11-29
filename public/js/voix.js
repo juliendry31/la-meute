@@ -48,7 +48,7 @@ export class Vocal {
     // Annulation d'écho, réduction de bruit et isolation de la voix toujours actives : seule la voix part, pas le son de l'ordi
     this.flux = await navigator.mediaDevices.getUserMedia({ audio: {
       deviceId: entree ? { exact: entree } : undefined,
-      echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, voiceIsolation: true,
+      echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1, voiceIsolation: true,
     } });
     this.piste = this.flux.getAudioTracks()[0];
     this.analyser();
