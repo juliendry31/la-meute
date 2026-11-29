@@ -2,8 +2,9 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer } from 'node:http';
 import { Server, Socket } from 'socket.io';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import path from 'node:path';
+import fs from 'node:fs';
 import QRCode from 'qrcode';
 import { config, securise } from './config.ts';
 import * as db from './db.ts';
@@ -14,13 +15,24 @@ const racine = process.cwd();
 const app = express();
 app.set('trust proxy', true);
 app.disable('x-powered-by');
+// Empreintes CSP des cartes d'imports (moteur 3D) écrites en ligne dans les pages
+const EMPREINTES_SCRIPTS = (() => {
+  const out = new Set<string>();
+  for (const f of ['index.html', 'test3d.html']) {
+    if (!fs.existsSync(path.join(racine, 'public', f))) continue;
+    const html = fs.readFileSync(path.join(racine, 'public', f), 'utf8');
+    for (const m of html.matchAll(/<script type="importmap">([\s\S]*?)<\/script>/g)) out.add(`'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
+  }
+  return [...out].join(' ');
+})();
+
 app.use(express.json({ limit: '20kb' }));
 app.use(cookieParser());
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Permissions-Policy', 'microphone=(self), camera=()');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; media-src 'self' blob:; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; frame-ancestors 'self'");
+  res.setHeader('Content-Security-Policy', `default-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; media-src 'self' blob:; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self' ${EMPREINTES_SCRIPTS}; font-src 'self'; frame-ancestors 'self'`);
   next();
 });
 
@@ -131,7 +143,7 @@ const parties = new Map<string, Partie>();
 const partieParLien = (lien: string) => [...parties.values()].find(p => p.lien === lien);
 
 app.get('/api/parties', (_req, res) => {
-  const liste = [...parties.values()].filter(p => p.reglages.publique).map(p => p.resumeLobby());
+  const liste = [...parties.values()].filter(p => p.reglages.publique && p.joueurs.some(j => j.connecte)).map(p => p.resumeLobby());
   const enLigne = new Set([...io.sockets.sockets.values()].map(s => s.data.u?.id).filter(Boolean)).size;
   res.json({ parties: liste, enLigne, enCours: [...parties.values()].filter(p => !['lobby', 'fin'].includes(p.phase)).length });
 });
@@ -153,6 +165,9 @@ app.use('/polices/fell', express.static(path.join(racine, 'node_modules/@fontsou
 app.use('/polices/alegreya', express.static(path.join(racine, 'node_modules/@fontsource/alegreya'), { maxAge: '7d' }));
 app.use('/polices/fredoka', express.static(path.join(racine, 'node_modules/@fontsource/fredoka'), { maxAge: '7d' }));
 app.use('/polices/nunito', express.static(path.join(racine, 'node_modules/@fontsource/nunito'), { maxAge: '7d' }));
+// Moteur 3D (libres) : three.js et feu volumétrique
+app.use('/lib/three', express.static(path.join(racine, 'node_modules/three'), { maxAge: '7d' }));
+app.use('/lib/three-fire', express.static(path.join(racine, 'node_modules/@wolffo/three-fire/dist'), { maxAge: '7d' }));
 app.use(express.static(path.join(racine, 'public'), { index: false, maxAge: 0 }));
 const page = (_req: express.Request, res: express.Response) => res.sendFile(path.join(racine, 'public/index.html'));
 for (const r of ['/', '/join/:lien', '/partie/:code', '/obs/:code', '/prive/:code', '/classement', '/profil']) app.get(r, page);
@@ -291,6 +306,7 @@ io.on('connection', (socket) => {
     socket.leave('p:' + p.code); socket.data.code = undefined;
     voixMembres.get(p.code)?.delete(u.id);
     p.quitter(u.id);
+    if (!p.joueurs.length) supprimerPartie(p.code); // plus personne : la partie disparaît du lobby
   });
 
   sur(socket, 'hote', ({ action, id, valeur, n, reglages }) => {
@@ -320,6 +336,12 @@ io.on('connection', (socket) => {
   sur(socket, 'chat', ({ texte }) => exigerPartie().ecrire(u.id, texte));
   // Réactions des personnages (rire, colère…) : seulement quand on peut parler au village.
   const REACTIONS = ['rire', 'colere', 'choc', 'louche', 'triste', 'coucou'];
+  sur(socket, 'pret', () => {
+    const p = exigerPartie();
+    if (!limite('pr:' + u.id, 4, 5000)) throw new ErreurJeu('Doucement !');
+    p.basculerPret(u.id);
+  });
+
   sur(socket, 'reaction', ({ type }) => {
     const p = exigerPartie();
     if (!REACTIONS.includes(type)) throw new ErreurJeu('Réaction inconnue.');
@@ -383,10 +405,16 @@ function ejecter(p: Partie, id: string) {
   voixMembres.get(p.code)?.delete(id);
 }
 
-// Ménage : parties abandonnées depuis plus de 30 minutes.
+// Ménage : parties vides supprimées tout de suite, parties abandonnées après 30 minutes.
 const vuesLe = new Map<string, number>();
+function supprimerPartie(code: string) {
+  const p = parties.get(code); if (!p) return;
+  p.detruire(); parties.delete(code); voixMembres.delete(code); vuesLe.delete(code);
+
+}
 setInterval(() => {
-  for (const [code, p] of parties) {
+  for (const [code, p] of [...parties]) {
+    if (!p.joueurs.length && !p.attente.length) { supprimerPartie(code); continue; }
     const occupe = (io.sockets.adapter.rooms.get('p:' + code)?.size || 0) > 0;
     if (occupe) { vuesLe.set(code, Date.now()); continue; }
     if (Date.now() - (vuesLe.get(code) || p.creeeLe) > 30 * 60_000) { p.detruire(); parties.delete(code); voixMembres.delete(code); vuesLe.delete(code); }
