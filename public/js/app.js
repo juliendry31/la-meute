@@ -37,11 +37,11 @@ function avatarHTML(j, cls = '') {
 const E = {
   moi: null, discordDispo: false, roles: {}, socket: null, vue: null, publique: null,
   vocal: null, parlent: new Set(), code: null, decalage: 0, debutPhase: { cle: '', t: 0 },
-  prefs: memo('prefs', { streamer: false, effets: 0.6, narrateur: 0.9 }),
+  prefs: memo('prefs', { streamer: false, effets: 0.6, narrateur: 0.9, voixConteur: 'homme' }),
   onglet: 'village', lus: {}, finFermee: false, selection: null, mode: 'jeu',
 };
-sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur, general: memo('voix', {}).general ?? 1 });
-const sauverPrefs = () => { garder('prefs', E.prefs); sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur }); };
+sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur, general: memo('voix', {}).general ?? 1, voixConteur: E.prefs.voixConteur || 'homme' });
+const sauverPrefs = () => { garder('prefs', E.prefs); sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur, voixConteur: E.prefs.voixConteur || 'homme' }); };
 document.addEventListener('pointerdown', () => sons.debloquer(), { once: true });
 document.addEventListener('click', (e) => { if (e.target.closest('.btn, .btn-ico, .onglets button, .segment button')) sons.sonInterface('clic'); }, true);
 document.addEventListener('change', (e) => { if (e.target.matches('input[type=checkbox]')) sons.sonInterface('bascule'); }, true);
@@ -815,9 +815,9 @@ function popoverJoueur(id, cx, cy) {
 }
 
 // ================= Annonces et animations =================
-function surAnnonce({ cle, texte }) {
+function surAnnonce({ cle, texte, audio }) {
   if (E.mode === 'obs' && !E.sonObs) { sousTitre(texte, cle); return; }
-  if (E.mode !== 'prive') sons.narrer(cle, texte);
+  if (E.mode !== 'prive') sons.narrer(audio || cle, texte);
   sousTitre(texte, cle);
   if (cle === 'loups') setTimeout(() => sons.effets.hurlement(), 600);
 }
@@ -960,6 +960,7 @@ async function modaleReglages() {
     </div>
     <div class="section"><h3>${art.icone('volume')} Sons</h3>
       <label class="champ"><span>Narrateur</span><input type="range" min="0" max="1" step=".05" value="${E.prefs.narrateur}" data-p="narrateur"></label>
+      <div class="ligne-reglage"><span>Voix du conteur</span><span class="segment">${[['homme', 'Homme'], ['femme', 'Femme']].map(([k, t]) => `<button type="button" data-conteur="${k}" class="${(E.prefs.voixConteur || 'homme') === k ? 'actif' : ''}">${t}</button>`).join('')}</span></div>
       <label class="champ"><span>Effets et ambiance</span><input type="range" min="0" max="1" step=".05" value="${E.prefs.effets}" data-p="effets"></label></div>
     <div class="section"><h3>${art.icone('ecran')} Diffusion</h3>
       <label class="interrupteur"><span>Mode Streamer (masque rôle, secrets et liens)</span><input type="checkbox" data-p="streamer" ${E.prefs.streamer ? 'checked' : ''}></label>
@@ -990,6 +991,13 @@ async function modaleReglages() {
   });
   f.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
+    const conteur = e.target.closest('[data-conteur]')?.dataset.conteur;
+    if (conteur) {
+      E.prefs.voixConteur = conteur; sauverPrefs();
+      for (const b of f.querySelectorAll('[data-conteur]')) b.classList.toggle('actif', b.dataset.conteur === conteur);
+      sons.narrer('nuit', 'La nuit tombe sur le village. Tout le monde ferme les yeux.'); // aperçu de la voix
+      return;
+    }
     if (e.target === f || a === 'ok') { clearInterval(boucle); test?.stop(); f.remove(); return; }
     if (a === 'test') {
       const bouton = e.target.closest('[data-a]');

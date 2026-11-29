@@ -2,7 +2,7 @@
 // Le narrateur joue /audio/narrateur/<cle>.mp3 s'il existe, sinon la synthèse vocale du navigateur.
 
 let ctx = null;
-const reglages = { effets: 0.6, narrateur: 0.9, general: 1 };
+const reglages = { effets: 0.6, narrateur: 0.9, general: 1, voixConteur: 'homme' };
 const NIVEAU = 0.45; // les enregistrements sont normalisés fort : on les baisse globalement
 let maitre = null;
 export function volumes(v) { Object.assign(reglages, v); majMaitre(); }
@@ -102,7 +102,9 @@ function choisirVoix() {
 if ('speechSynthesis' in window) { choisirVoix(); speechSynthesis.onvoiceschanged = choisirVoix; }
 
 const fichiersManquants = new Set();
+let E_actuel = null;
 export function narrer(cle, texte) {
+  E_actuel?.pause(); // une seule annonce à la fois
   if (reglages.narrateur <= 0) return;
   const parler = () => {
     if (!('speechSynthesis' in window)) return;
@@ -111,9 +113,11 @@ export function narrer(cle, texte) {
     u.lang = 'fr-FR'; if (voixFr) u.voice = voixFr; u.rate = 0.95; u.pitch = 0.8; u.volume = reglages.narrateur * reglages.general;
     speechSynthesis.speak(u);
   };
-  if (fichiersManquants.has(cle)) return parler();
-  const a = new Audio(`/audio/narrateur/${cle}.mp3`);
+  const cleVoix = (reglages.voixConteur === 'femme' ? 'femme/' : 'homme/') + cle;
+  if (fichiersManquants.has(cleVoix)) return parler();
+  const a = new Audio(`/audio/narrateur/${reglages.voixConteur === 'femme' ? 'femme' : 'homme'}/${cle}.mp3`);
   a.volume = Math.min(1, reglages.narrateur * reglages.general);
-  a.onerror = () => { fichiersManquants.add(cle); parler(); };
-  a.play().catch(() => { fichiersManquants.add(cle); parler(); });
+  a.onerror = () => { fichiersManquants.add(cleVoix); parler(); };
+  E_actuel = a;
+  a.play().catch(() => { fichiersManquants.add(cleVoix); parler(); });
 }
