@@ -765,6 +765,7 @@ body.obs.transparent .obs-racine .feu-centre { display: none; }
 .msg.systeme svg, .msg.secret svg { width: 16px; height: 16px; flex: none; opacity: .85; }
 .msg.systeme.annonce { background: rgba(255, 170, 70, .10); color: #ffd7a8; }
 .msg.systeme.mort { background: rgba(255, 77, 94, .14); color: #ffb3bb; }
+.msg.systeme.arrivee { background: none; padding: 0 4px; font-size: 12px; font-weight: 500; font-style: italic; color: var(--texte-2, #c9c3d6); opacity: .6; }
 .msg.systeme.vote { background: rgba(120, 170, 255, .12); color: #c6dbff; font-weight: 600; }
 .msg.secret { display: flex; align-items: center; gap: 7px; }
 
@@ -1047,3 +1048,15 @@ body.nuit #fond { background: linear-gradient(180deg, #060d18 40%, #10151c 70%, 
 .infobulle-role .tete-info .carte-info { width: 56px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; flex: none; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
 .infobulle-role { width: 320px; }
 .infobulle-role { width: 280px; }
+
+/* ===== Téléphone : version allégée (fluidité) ===== */
+.leger .verre, .leger .joueur .etiquette-nom, .leger .toast, .leger .modale-fond, .leger .ecran-noir, .leger .annonce-mort { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.leger .verre { background-color: rgba(18, 22, 44, .9); }
+.leger .decor .brume { animation: none; filter: none; }
+.leger .decor .lumiere-feu { animation: none; mix-blend-mode: normal; }
+.leger .perso-svg .corps, .leger .perso-svg .tete, .leger .perso-svg .cape, .leger .perso-svg .yeux-ouverts .oeil,
+.leger .perso-svg .lanterne .halo-lanterne, .leger .perso.dort .tete, .leger .perso.mort .corps, .leger .perso.mort .halo { animation: none !important; }
+.leger .table.p25 .joueur .perso { filter: var(--eclairage, none); }
+.leger .joueur .perso { filter: none; transition: none; }
+.leger .joueur:hover .perso, .leger .joueur.ciblable:hover .perso { transform: none; }
+.leger .table.p25 .joueur .ombre-portee { display: none; }
