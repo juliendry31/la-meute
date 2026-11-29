@@ -282,7 +282,7 @@ function montrerJeu() {
   app.innerHTML = `<div class="jeu">
     <div class="table" id="table"><div class="feu-centre">${art.feu()}</div></div>
     <div class="barre-haut"><a href="/" data-lien id="b-quitter" title="Quitter la partie" style="text-decoration:none">${art.logo()}</a>
-      <div style="display:flex;gap:8px"><button class="btn-ico" id="b-reglages" title="Réglages">${art.icone('roue')}</button></div></div>
+      <div style="display:flex;gap:8px"><button class="btn-ico" id="b-reglages" title="Réglages">${art.icone('roue')}</button><a href="/" data-lien class="btn-ico sortie" id="b-sortir" title="Quitter la partie et revenir au lobby">${art.icone('porte')}</a></div></div>
     <div id="enseigne"></div><div class="sous-titre" id="sous-titre"></div>
     <div id="rassemblement"></div>
     <aside class="cote" id="cote"></aside>
@@ -290,8 +290,8 @@ function montrerJeu() {
     <div id="consigne"></div>
   </div>`;
   $('#b-reglages').addEventListener('click', () => modaleReglages());
-  $('#b-quitter').addEventListener('click', (e) => {
-    if (enJeu() && E.vue.moi.statut === 'joueur' && E.vue.moi.vivant && !confirm('Quitter la partie en cours ?')) { e.preventDefault(); e.stopImmediatePropagation(); }
+  for (const sel of ['#b-quitter', '#b-sortir']) $(sel).addEventListener('click', (e) => {
+    if (enJeu() && E.vue.moi.statut === 'joueur' && E.vue.moi.vivant && !confirm('Quitter la partie en cours ? Tu seras éliminé.')) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   construireCote();
   sons.ambianceFeu(true);
