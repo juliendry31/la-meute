@@ -1038,3 +1038,12 @@ body.nuit #fond { background: linear-gradient(180deg, #060d18 40%, #10151c 70%, 
 /* Panneau du chef : titres des groupes de rôles */
 .grille-roles .titre-groupe-roles { grid-column: 1 / -1; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; opacity: .6; margin: 6px 2px -2px; }
 .grille-roles .titre-groupe-roles:first-child { margin-top: 0; }
+
+/* Vraies cartes des rôles dans le salon */
+.tuile-role .mini-carte { grid-row: span 2; width: 30px; aspect-ratio: 2 / 3; border-radius: 4px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.45); }
+.tuile-role:not(.active) .mini-carte { filter: saturate(.45) brightness(.8); }
+.mini-carte .carte-img, .carte-info .carte-img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.resume-partie .puce-role .mini-carte { width: 20px; aspect-ratio: 2 / 3; border-radius: 3px; overflow: hidden; flex: none; }
+.infobulle-role .tete-info .carte-info { width: 56px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; flex: none; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
+.infobulle-role { width: 320px; }
+.infobulle-role { width: 280px; }
