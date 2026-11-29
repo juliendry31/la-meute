@@ -555,3 +555,12 @@ body.obs.transparent .obs-racine .feu-centre { display: none; }
 .obs-racine.avec-chat .table { right: 540px; }
 .obs-chat { top: auto; max-height: 860px; }
 .obs-racine .obs-annonce { max-width: 440px; transform: scale(1.2); }
+
+/* Nouveaux rôles */
+.pastille.amoureux { background: #ff6fa8; color: #fff; }
+.pastille.amoureux svg { animation: battement 1.2s ease-in-out infinite; }
+@keyframes battement { 50% { transform: scale(1.2); } }
+.coeur-fin svg { width: 14px; height: 14px; color: #ff6fa8; vertical-align: -2px; }
+.pastille.role-salvateur { background: #3d7fc4; } .pastille.role-cupidon { background: #c24a80; } .pastille.role-petitefille { background: #8a5cc4; }
+.pastille.role-corbeau { background: #4b5566; } .pastille.role-ancien { background: #8a7a4a; } .pastille.role-idiot { background: #c49a2a; }
+.alerte-compo { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,77,94,.14); color: #ffb3bb; font-size: 13px; font-weight: 700; }
