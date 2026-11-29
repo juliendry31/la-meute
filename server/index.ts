@@ -636,7 +636,8 @@ io.on('connection', (socket) => {
   sur(socket, 'voix:parle', ({ actif }) => {
     const p = partieCourante(); if (!p) return;
     const canal = p.voix(u.id).parler; if (!canal) return;
-    for (const id of p.membresVocaux()) if (id !== u.id && p.voix(id).ecouter.includes(canal)) io.to('u:' + id).emit('voix:parle', { id: u.id, actif: !!actif });
+    // Qui parle n'est pas montré à un auditeur aux voix brouillées (la petite fille ne doit pas reconnaître les loups)
+    for (const id of p.membresVocaux()) { const v = p.voix(id); if (id !== u.id && v.ecouter.includes(canal) && !v.brouille) io.to('u:' + id).emit('voix:parle', { id: u.id, actif: !!actif }); }
     if (canal === 'village') io.to('obs:' + p.code).emit('voix:parle', { id: u.id, actif: !!actif });
   });
 
