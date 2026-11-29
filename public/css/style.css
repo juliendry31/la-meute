@@ -564,3 +564,75 @@ body.obs.transparent .obs-racine .feu-centre { display: none; }
 .pastille.role-salvateur { background: #3d7fc4; } .pastille.role-cupidon { background: #c24a80; } .pastille.role-petitefille { background: #8a5cc4; }
 .pastille.role-corbeau { background: #4b5566; } .pastille.role-ancien { background: #8a7a4a; } .pastille.role-idiot { background: #c49a2a; }
 .alerte-compo { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,77,94,.14); color: #ffb3bb; font-size: 13px; font-weight: 700; }
+
+/* ===== Salon : panneau du chef (onglets) ===== */
+.entete-salon { padding: 16px 16px 0; display: grid; gap: 12px; }
+.entete-salon .invitation { display: flex; gap: 8px; align-items: center; }
+.entete-salon .invitation .btn { flex: 1; justify-content: center; }
+.code-partie { font-family: var(--titre); font-weight: 700; letter-spacing: .12em; font-size: 15px; padding: 7px 10px; border-radius: 10px; background: rgba(255,255,255,.07); border: 1px solid var(--bord); white-space: nowrap; }
+.onglets-salon { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 12px; background: rgba(0,0,0,.25); }
+.onglets-salon button { border: 0; border-radius: 9px; padding: 8px 6px; background: transparent; color: inherit; font: 600 14px var(--titre); opacity: .65; cursor: pointer; transition: .15s; }
+.onglets-salon button.actif { background: rgba(255,255,255,.12); opacity: 1; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.onglets-salon button:hover { opacity: 1; }
+.pastille-n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 9px; background: var(--rouge); font-style: normal; font-size: 11px; margin-left: 4px; }
+.rassemblement .contenu { padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.rassemblement .interrupteur span small { display: block; font-size: 11.5px; opacity: .6; font-weight: 600; margin-top: 2px; }
+.grille-roles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tuile-role { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; gap: 4px 8px; align-items: center; padding: 9px 10px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); transition: .2s; }
+.tuile-role.active { background: rgba(255,170,80,.10); border-color: rgba(255,170,80,.35); }
+.tuile-role .ico-role { grid-row: span 2; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: rgba(255,255,255,.08); }
+.tuile-role .ico-role .sigil { width: 18px; height: 18px; }
+.tuile-role .nom-role { font: 600 13px var(--titre); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tuile-role .compte-role { font: 700 15px var(--titre); padding-left: 4px; }
+.mini-stepper { display: inline-flex; align-items: center; gap: 2px; }
+.mini-stepper button { width: 22px; height: 22px; border-radius: 7px; border: 0; background: rgba(255,255,255,.1); color: inherit; font-weight: 700; cursor: pointer; line-height: 1; }
+.mini-stepper button:hover { background: rgba(255,255,255,.2); }
+.mini-stepper b { min-width: 22px; text-align: center; font: 700 15px var(--titre); }
+.ligne-reglage { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; }
+.ligne-reglage > span:first-child { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+.ligne-reglage > span:first-child .ico { width: 17px; height: 17px; opacity: .8; }
+.stepper { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(0,0,0,.25); border: 1px solid var(--bord); }
+.stepper button { width: 30px; height: 30px; border-radius: 9px; border: 0; background: rgba(255,255,255,.1); color: inherit; font-size: 18px; font-weight: 700; cursor: pointer; user-select: none; touch-action: none; transition: background .12s, transform .1s; }
+.stepper button:hover { background: rgba(255,255,255,.2); }
+.stepper button:active { transform: scale(.92); background: rgba(255,170,80,.35); }
+.stepper .saisie-duree { width: 44px; border: 0; background: transparent; color: inherit; text-align: right; font: 700 17px var(--titre); padding: 0; outline: none; border-radius: 6px; }
+.stepper .saisie-duree:focus { background: rgba(255,255,255,.1); }
+.stepper i { font-style: normal; font-weight: 700; opacity: .65; width: 14px; font-size: 14px; }
+.boutons-acces { display: flex; gap: 6px; flex-wrap: wrap; }
+.sous-titre-panneau { margin: 8px 0 0; display: flex; align-items: center; gap: 6px; font: 700 12px var(--titre); text-transform: uppercase; letter-spacing: .1em; opacity: .7; }
+.sous-titre-panneau .ico { width: 15px; height: 15px; }
+
+/* ===== Salon : résumé pour les joueurs (en bas à gauche) ===== */
+.resume-zone { position: absolute; left: 16px; bottom: 84px; z-index: 6; }
+.resume-partie { width: 300px; padding: 14px 16px; border-radius: 18px; display: grid; gap: 10px; }
+.resume-tete { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.resume-tete .titre { font: 700 16px var(--titre); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resume-tete .code-partie { font-size: 12px; padding: 4px 8px; }
+.puces-roles { display: flex; flex-wrap: wrap; gap: 6px; }
+.puce-role { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px 4px 6px; border-radius: 20px; background: rgba(255,255,255,.08); }
+.puce-role .sigil { width: 15px; height: 15px; }
+.puce-role b { font: 700 13px var(--titre); }
+.resume-regles { display: flex; gap: 12px; font-size: 12.5px; opacity: .9; flex-wrap: wrap; }
+.resume-regles span, .resume-pied span { display: inline-flex; align-items: center; gap: 4px; }
+.resume-regles .ico, .resume-pied .ico { width: 14px; height: 14px; opacity: .75; }
+.resume-pied { display: flex; gap: 10px; font-size: 12px; opacity: .75; flex-wrap: wrap; }
+.resume-pied .droite { margin-left: auto; font-weight: 700; }
+
+/* ===== Joueurs : chef, prêt, menu ===== */
+.joueur .etiquette-nom .couronne-nom, .joueur .etiquette-nom .pret-nom { display: inline-grid; place-items: center; width: 18px; height: 18px; font-style: normal; }
+.joueur .etiquette-nom .couronne-nom .ico { width: 16px; height: 16px; color: #ffc940; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+.joueur .etiquette-nom .pret-nom { border-radius: 50%; background: #2fbf71; color: #fff; }
+.joueur .etiquette-nom .pret-nom .ico { width: 12px; height: 12px; }
+.popover h3 { display: flex; align-items: center; gap: 8px; }
+.popover h3 small.chef { display: flex; align-items: center; gap: 4px; font: 600 12px var(--texte, inherit); color: #ffc940; }
+.popover h3 small.chef .ico { width: 13px; height: 13px; }
+.popover .actions-chef { display: grid; gap: 6px; margin-top: 4px; }
+.bouton-pret { align-self: flex-end; }
+.msg.systeme.pret { background: rgba(47,191,113,.14); color: #b4f0cf; }
+
+/* ===== Chat plus étroit, réactions lisibles ===== */
+.cote { width: min(310px, 28vw); }
+.jeu .table { right: 330px; }
+.reactions { flex-shrink: 0; padding-bottom: 6px; }
+.reactions button { max-width: 44px; }
+.explication-streamer { margin: 0; font-size: 12.5px; line-height: 1.45; opacity: .75; }
