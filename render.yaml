@@ -18,6 +18,10 @@ services:
         sync: false
       - key: DISCORD_CLIENT_SECRET
         sync: false
+      - key: GOOGLE_CLIENT_ID    # facultatif (connexion avec Google)
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
       - key: TURN_URL            # facultatif
         sync: false
       - key: TURN_USERNAME
