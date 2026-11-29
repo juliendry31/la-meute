@@ -587,6 +587,13 @@ io.on('connection', (socket) => {
     p.basculerPret(u.id);
   });
 
+  // Déplacement sur la place du village (salon)
+  sur(socket, 'bouger', ({ x, z }) => {
+    const p = exigerPartie();
+    if (!limite('bg:' + u.id, 8, 3000)) throw new ErreurJeu('Doucement !');
+    p.bouger(u.id, x, z);
+  });
+
   sur(socket, 'reaction', ({ type }) => {
     const p = exigerPartie();
     if (!REACTIONS.includes(type)) throw new ErreurJeu('Réaction inconnue.');
