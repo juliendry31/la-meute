@@ -947,3 +947,8 @@ body.nuit #fond { background: linear-gradient(180deg, #060d18 40%, #10151c 70%, 
   .jeu .annonce-haut.tour-role .carte-annonce { width: 38px; margin: -6px 0; }
   .annonce-haut .chrono { width: 36px; height: 36px; }
 }
+
+/* Accueil : S'inscrire / Se connecter côte à côte */
+.duo-auth { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.duo-auth .btn { justify-content: center; }
+.carte-connexion .onglets-email { display: none; }
