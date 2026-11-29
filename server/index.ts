@@ -2,7 +2,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer } from 'node:http';
 import { Server, Socket } from 'socket.io';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import QRCode from 'qrcode';
@@ -13,6 +13,7 @@ import { Partie, ErreurJeu, Membre, Reglages } from './engine/game.ts';
 import { ROLES } from './engine/roles.ts';
 // Catalogue de la garde-robe, partagé avec le navigateur
 import { validerApparence } from '../public/js/garderobe.js';
+import { SUCCES_PUBLICS, xpPartie } from './progression.ts';
 
 const racine = process.cwd();
 const app = express();
@@ -56,53 +57,183 @@ const lireApparence = (j: string | null | undefined) => {
   if (!j) return null;
   try { return validerApparence(JSON.parse(j)) as Record<string, string>; } catch { return null; }
 };
-const publicUtilisateur = (u: db.Utilisateur) => ({ id: u.id, type: u.type, pseudo: u.pseudo, nom: u.nom_affiche, avatar: u.avatar, apparence: lireApparence(u.apparence) });
+// Ce que les autres joueurs peuvent savoir d'un compte. L'adresse e-mail n'est jamais envoyée aux autres.
+const publicUtilisateur = (u: db.Utilisateur) => ({
+  id: u.id, type: u.type, fournisseur: u.type, pseudo: u.pseudo, nom: u.nom_affiche, avatar: null as string | null,
+  discord: u.discord_id ? u.discord_nom || u.pseudo : null, google: !!u.google_id,
+  apparence: lireApparence(u.apparence),
+});
+type UPublic = ReturnType<typeof publicUtilisateur>;
+// Pour soi-même : on ajoute l'adresse e-mail (masquée en partie dans l'interface).
+const priveUtilisateur = (u: db.Utilisateur) => ({ ...publicUtilisateur(u), email: u.email });
+
+// ---------- Présence : joueurs actifs ces 2 dernières minutes ----------
+const actifs = new Map<string, { t: number; u: UPublic; niveau: number }>();
+const niveaux = new Map<string, number>();
+async function niveauDe(id: string) {
+  if (!niveaux.has(id)) niveaux.set(id, await db.niveau(id));
+  return niveaux.get(id)!;
+}
+async function marquerActif(u: UPublic) {
+  actifs.set(u.id, { t: Date.now(), u, niveau: await niveauDe(u.id) });
+}
+function joueursEnLigne() {
+  const limiteT = Date.now() - 2 * 60_000;
+  const vus = new Map<string, { u: UPublic; niveau: number }>();
+  for (const [id, a] of actifs) { if (a.t < limiteT) actifs.delete(id); else vus.set(id, a); }
+  for (const s of io.sockets.sockets.values()) {
+    const u = s.data.u as UPublic | null;
+    if (u && !vus.has(u.id)) vus.set(u.id, { u, niveau: niveaux.get(u.id) ?? 1 });
+  }
+  return [...vus.values()];
+}
+// Petit cache jeton -> utilisateur, pour que le rafraîchissement de l'accueil ne lise pas la base à chaque fois.
+const cacheSessions = new Map<string, { u: db.Utilisateur | undefined; t: number }>();
+async function moiRapide(req: express.Request) {
+  const jeton = req.cookies[COOKIE]; if (!jeton) return undefined;
+  const c = cacheSessions.get(jeton);
+  if (c && Date.now() - c.t < 60_000) return c.u;
+  const u = await db.utilisateurDeSession(jeton);
+  if (cacheSessions.size > 5000) cacheSessions.clear();
+  cacheSessions.set(jeton, { u, t: Date.now() });
+  return u;
+}
+const oublierSession = (jeton?: string) => { if (jeton) cacheSessions.delete(jeton); };
 
 // ---------- Authentification ----------
 
 app.get('/api/moi', async (req, res) => {
   const u = await db.utilisateurDeSession(req.cookies[COOKIE]);
-  res.json({ utilisateur: u ? publicUtilisateur(u) : null, discordDispo: !!config.discord, stats: u ? await db.statistiques(u.id) : null, roles: ROLES });
+  let stats = null, mesSucces: string[] = [];
+  if (u) {
+    await marquerActif(publicUtilisateur(u));
+    stats = await db.statistiques(u.id);
+    niveaux.set(u.id, stats.niveau);
+    await db.majSucces(u.id, stats);
+    mesSucces = [...(await db.succesDe(u.id)).keys()];
+  }
+  res.json({ utilisateur: u ? priveUtilisateur(u) : null, discordDispo: !!config.discord, googleDispo: !!config.google, stats, mesSucces, roles: ROLES, succes: SUCCES_PUBLICS });
 });
 app.get('/api/sante', (_req, res) => res.json({ ok: true }));
 
 const PSEUDO_OK = /^[\p{L}\p{N} _.\-']{2,20}$/u;
+const nettoyerPseudo = (x: unknown) => String(x || '').replace(/\s+/g, ' ').trim();
+/** Renvoie un message d'erreur si le pseudo n'est pas valable, sinon null. */
+function erreurPseudo(pseudo: string) {
+  if (!PSEUDO_OK.test(pseudo)) return 'Choisis un pseudo de 2 à 20 caractères (lettres, chiffres, espaces, - _ .).';
+  if (pseudoInterdit(pseudo)) return 'Ce pseudo n\'est pas autorisé. Choisis-en un autre.';
+  return null;
+}
+/** Nom venant de Discord ou Google : on garde les caractères autorisés, et un nom neutre s'il est interdit. */
+function pseudoExterne(nom: string, secours: string) {
+  const propre = nettoyerPseudo(String(nom || '').replace(/[^\p{L}\p{N} _.\-']/gu, '')).slice(0, 20).trim();
+  return propre.length >= 2 && !pseudoInterdit(propre) ? propre : 'Villageois ' + secours.slice(-4);
+}
+
 app.post('/api/invite', async (req, res) => {
   if (!limite('inv:' + ipDe(req), 30, 60_000)) return res.status(429).json({ erreur: 'Trop de tentatives, réessaie dans une minute.' });
-  const pseudo = String(req.body?.pseudo || '').replace(/\s+/g, ' ').trim();
-  if (!PSEUDO_OK.test(pseudo)) return res.status(400).json({ erreur: 'Choisis un pseudo de 2 à 20 caractères (lettres, chiffres, espaces, - _ .).' });
-  if (pseudoInterdit(pseudo)) return res.status(400).json({ erreur: 'Ce pseudo n\'est pas autorisé. Choisis-en un autre.' });
+  const pseudo = nettoyerPseudo(req.body?.pseudo);
+  const err = erreurPseudo(pseudo); if (err) return res.status(400).json({ erreur: err });
   // Apparence choisie avant de créer le compte invité (garde-robe ouverte depuis l'accueil)
   let apparence: string | null = null;
   if (req.body?.apparence) { try { apparence = JSON.stringify(validerApparence(req.body.apparence, {})); } catch { apparence = null; } }
   const u = await db.creerInvite(pseudo, apparence);
-  res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).json({ utilisateur: publicUtilisateur(u) });
+  res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).json({ utilisateur: priveUtilisateur(u) });
+});
+
+// ----- Comptes e-mail + mot de passe (haché avec scrypt et un sel, jamais stocké en clair) -----
+const EMAIL_OK = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
+const scryptP = (mdp: string, sel: Buffer, n: number) => new Promise<Buffer>((ok, ko) => scrypt(mdp, sel, 64, { N: n, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (e, k) => e ? ko(e) : ok(k)));
+async function hacher(mdp: string) {
+  const sel = randomBytes(16); const n = 16384;
+  return `scrypt$${n}$${sel.toString('base64')}$${(await scryptP(mdp, sel, n)).toString('base64')}`;
+}
+async function verifier(mdp: string, stocke: string | null | undefined) {
+  const [algo, n, sel, h] = String(stocke || 'scrypt$16384$AAAAAAAAAAAAAAAAAAAAAA==$').split('$');
+  const attendu = Buffer.from(h || '', 'base64');
+  const calcule = await scryptP(mdp, Buffer.from(sel, 'base64'), Number(n) || 16384); // calcul fait même sans compte (temps constant)
+  return algo === 'scrypt' && attendu.length === calcule.length && timingSafeEqual(attendu, calcule);
+}
+
+app.post('/api/inscription', async (req, res) => {
+  if (!limite('insc:' + ipDe(req), 8, 10 * 60_000)) return res.status(429).json({ erreur: 'Trop de comptes créés depuis ta connexion. Réessaie dans quelques minutes.' });
+  const pseudo = nettoyerPseudo(req.body?.pseudo);
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const mdp = String(req.body?.mdp || '');
+  const err = erreurPseudo(pseudo); if (err) return res.status(400).json({ erreur: err });
+  if (!EMAIL_OK.test(email)) return res.status(400).json({ erreur: 'Cette adresse e-mail ne semble pas valide.' });
+  if (mdp.length < 8) return res.status(400).json({ erreur: 'Ton mot de passe doit faire au moins 8 caractères.' });
+  if (mdp.length > 200) return res.status(400).json({ erreur: 'Ton mot de passe est trop long (200 caractères maximum).' });
+  if (await db.utilisateurParEmail(email)) return res.status(409).json({ erreur: 'Un compte existe déjà avec cette adresse. Connecte-toi plutôt.' });
+  const actuel = await db.utilisateurDeSession(req.cookies[COOKIE]);
+  try {
+    const u = await db.creerCompteEmail({ email, mdp: await hacher(mdp), pseudo }, actuel?.type === 'invite' ? actuel.id : undefined);
+    oublierSession(req.cookies[COOKIE]);
+    res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).json({ utilisateur: priveUtilisateur(u) });
+  } catch (e) {
+    console.error('[inscription]', (e as Error).message);
+    res.status(409).json({ erreur: 'Un compte existe déjà avec cette adresse. Connecte-toi plutôt.' });
+  }
+});
+
+app.post('/api/connexion', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!limite('cx:' + ipDe(req), 10, 10 * 60_000) || !limite('cxm:' + email, 6, 10 * 60_000))
+    return res.status(429).json({ erreur: 'Trop de tentatives. Patiente 10 minutes avant de réessayer.' });
+  const mdp = String(req.body?.mdp || '').slice(0, 200);
+  const u = EMAIL_OK.test(email) ? await db.utilisateurParEmail(email) : undefined;
+  const ok = await verifier(mdp, u?.mdp);
+  if (!u || !ok) return res.status(401).json({ erreur: 'E-mail ou mot de passe incorrect.' });
+  oublierSession(req.cookies[COOKIE]);
+  res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).json({ utilisateur: priveUtilisateur(u) });
+});
+
+app.post('/api/pseudo', async (req, res) => {
+  const u = await db.utilisateurDeSession(req.cookies[COOKIE]);
+  if (!u) return res.status(401).json({ erreur: 'Non connecté.' });
+  if (u.discord_id && u.type === 'discord') return res.status(400).json({ erreur: 'Ton pseudo vient de Discord : change-le sur Discord, il sera mis à jour à ta prochaine connexion.' });
+  if (!limite('ps:' + u.id, 5, 10 * 60_000)) return res.status(429).json({ erreur: 'Tu as changé de pseudo plusieurs fois, patiente un peu.' });
+  const pseudo = nettoyerPseudo(req.body?.pseudo);
+  const err = erreurPseudo(pseudo); if (err) return res.status(400).json({ erreur: err });
+  await db.changerPseudo(u.id, pseudo);
+  oublierSession(req.cookies[COOKIE]);
+  res.json({ utilisateur: priveUtilisateur((await db.utilisateur(u.id))!) });
 });
 
 app.post('/api/deconnexion', async (req, res) => {
-  if (req.cookies[COOKIE]) await db.supprimerSession(req.cookies[COOKIE]);
+  if (req.cookies[COOKIE]) { oublierSession(req.cookies[COOKIE]); await db.supprimerSession(req.cookies[COOKIE]); }
   res.clearCookie(COOKIE, { path: '/' }).json({ ok: true });
 });
 
+// ----- OAuth (Discord et Google) : même principe, code d'autorisation + état anti-falsification -----
 const etatsOAuth = new Map<string, { suite: string; expire: number }>();
 const suiteSure = (s: unknown) => { const v = String(s || '/'); return /^\/[A-Za-z0-9/_\-?=&]*$/.test(v) && !v.startsWith('//') ? v : '/'; };
 const urlRetourDiscord = () => `${config.urlPublique}/auth/discord/retour`;
+const urlRetourGoogle = () => `${config.urlPublique}/auth/google/retour`;
+function nouvelEtat(req: express.Request, res: express.Response) {
+  const etat = randomBytes(18).toString('base64url');
+  etatsOAuth.set(etat, { suite: suiteSure(req.query.suite), expire: Date.now() + 10 * 60_000 });
+  for (const [k, v] of etatsOAuth) if (v.expire < Date.now()) etatsOAuth.delete(k);
+  res.cookie('lm_etat', etat, { ...optionsCookie(), maxAge: 10 * 60_000 });
+  return etat;
+}
+function lireEtat(req: express.Request) {
+  const etat = String(req.query.state || '');
+  const info = etatsOAuth.get(etat);
+  etatsOAuth.delete(etat);
+  return info && info.expire >= Date.now() && req.cookies.lm_etat === etat && req.query.code ? info : null;
+}
 
 app.get('/auth/discord', (req, res) => {
   if (!config.discord) return res.redirect('/?erreur=discord-non-configure');
   if (!limite('dc:' + ipDe(req), 15, 60_000)) return res.status(429).send('Trop de tentatives.');
-  const etat = randomBytes(18).toString('base64url');
-  etatsOAuth.set(etat, { suite: suiteSure(req.query.suite), expire: Date.now() + 10 * 60_000 });
-  res.cookie('lm_etat', etat, { ...optionsCookie(), maxAge: 10 * 60_000 });
-  const p = new URLSearchParams({ client_id: config.discord.id, response_type: 'code', redirect_uri: urlRetourDiscord(), scope: 'identify', state: etat, prompt: 'none' });
+  const p = new URLSearchParams({ client_id: config.discord.id, response_type: 'code', redirect_uri: urlRetourDiscord(), scope: 'identify', state: nouvelEtat(req, res), prompt: 'none' });
   res.redirect('https://discord.com/oauth2/authorize?' + p);
 });
 
 app.get('/auth/discord/retour', async (req, res) => {
-  const etat = String(req.query.state || '');
-  const info = etatsOAuth.get(etat);
-  etatsOAuth.delete(etat);
-  if (!config.discord || !info || info.expire < Date.now() || req.cookies.lm_etat !== etat || !req.query.code) return res.redirect('/?erreur=discord');
+  const info = lireEtat(req);
+  if (!config.discord || !info) return res.redirect('/?erreur=discord');
   try {
     const t = await fetch('https://discord.com/api/oauth2/token', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -112,11 +243,13 @@ app.get('/auth/discord/retour', async (req, res) => {
     const { access_token } = await t.json() as { access_token: string };
     const r = await fetch('https://discord.com/api/users/@me', { headers: { Authorization: `Bearer ${access_token}` } });
     if (!r.ok) throw new Error('profil ' + r.status);
-    const d = await r.json() as { id: string; username: string; global_name: string | null; avatar: string | null };
-    const avatar = d.avatar ? `https://cdn.discordapp.com/avatars/${d.id}/${d.avatar}.png?size=128` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(d.id) >> 22n) % 6n)}.png`;
-    let nomDiscord = (d.global_name || d.username).slice(0, 32);
-    if (pseudoInterdit(nomDiscord)) nomDiscord = 'Villageois ' + String(d.id).slice(-4);
-    const u = await db.upsertDiscord({ discord_id: d.id, pseudo: d.username, nom_affiche: nomDiscord, avatar });
+    const d = await r.json() as { id: string; username: string; global_name: string | null };
+    // On prend le nom Discord (pas la photo : chaque joueur garde son personnage dessiné).
+    const nomDiscord = pseudoExterne(d.global_name || d.username, String(d.id));
+    const identifiant = pseudoInterdit(d.username) ? null : String(d.username).slice(0, 32);
+    const actuel = await db.utilisateurDeSession(req.cookies[COOKIE]);
+    const u = await db.upsertDiscord({ discord_id: d.id, discord_nom: identifiant || nomDiscord, nom_affiche: nomDiscord }, actuel?.id);
+    niveaux.delete(u.id); oublierSession(req.cookies[COOKIE]);
     res.clearCookie('lm_etat', { path: '/' });
     res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).redirect(info.suite);
   } catch (e) {
@@ -144,7 +277,41 @@ app.post('/api/discord/dissocier', async (req, res) => {
   const u = await db.utilisateurDeSession(req.cookies[COOKIE]);
   if (!u) return res.status(401).json({ erreur: 'Non connecté.' });
   await db.dissocierDiscord(u.id);
-  res.json({ utilisateur: publicUtilisateur((await db.utilisateur(u.id))!) });
+  oublierSession(req.cookies[COOKIE]);
+  res.json({ utilisateur: priveUtilisateur((await db.utilisateur(u.id))!) });
+});
+
+app.get('/auth/google', (req, res) => {
+  if (!config.google) return res.redirect('/?erreur=google-non-configure');
+  if (!limite('gg:' + ipDe(req), 15, 60_000)) return res.status(429).send('Trop de tentatives.');
+  const p = new URLSearchParams({ client_id: config.google.id, response_type: 'code', redirect_uri: urlRetourGoogle(), scope: 'openid email profile', state: nouvelEtat(req, res), prompt: 'select_account' });
+  res.redirect('https://accounts.google.com/o/oauth2/v2/auth?' + p);
+});
+
+app.get('/auth/google/retour', async (req, res) => {
+  const info = lireEtat(req);
+  if (!config.google || !info) return res.redirect('/?erreur=google');
+  try {
+    const t = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: String(req.query.code), redirect_uri: urlRetourGoogle(), client_id: config.google.id, client_secret: config.google.secret }),
+    });
+    if (!t.ok) throw new Error('jeton ' + t.status);
+    const { access_token } = await t.json() as { access_token: string };
+    const r = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${access_token}` } });
+    if (!r.ok) throw new Error('profil ' + r.status);
+    const d = await r.json() as { sub: string; name?: string; given_name?: string; email?: string; email_verified?: boolean };
+    const nom = pseudoExterne(d.given_name || d.name || '', String(d.sub));
+    const email = d.email && d.email_verified ? d.email.toLowerCase() : null;
+    const actuel = await db.utilisateurDeSession(req.cookies[COOKIE]);
+    const u = await db.upsertGoogle({ google_id: String(d.sub), email, nom }, actuel?.id);
+    niveaux.delete(u.id); oublierSession(req.cookies[COOKIE]);
+    res.clearCookie('lm_etat', { path: '/' });
+    res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).redirect(info.suite);
+  } catch (e) {
+    console.error('[google]', (e as Error).message);
+    res.redirect('/?erreur=google');
+  }
 });
 
 // Vue privée sur téléphone : lien à usage unique qui connecte le téléphone au même compte.
@@ -170,10 +337,38 @@ app.post('/api/telephone', async (req, res) => {
 const parties = new Map<string, Partie>();
 const partieParLien = (lien: string) => [...parties.values()].find(p => p.lien === lien);
 
-app.get('/api/parties', (_req, res) => {
+app.get('/api/parties', async (req, res) => {
+  // Le rafraîchissement régulier de l'accueil sert aussi de signal de présence.
+  const u = await moiRapide(req).catch(() => undefined);
+  if (u) await marquerActif(publicUtilisateur(u)).catch(() => {});
   const liste = [...parties.values()].filter(p => p.reglages.publique && p.joueurs.some(j => j.connecte)).map(p => p.resumeLobby());
-  const enLigne = new Set([...io.sockets.sockets.values()].map(s => s.data.u?.id).filter(Boolean)).size;
-  res.json({ parties: liste, enLigne, enCours: [...parties.values()].filter(p => !['lobby', 'fin'].includes(p.phase)).length });
+  res.json({ parties: liste, enLigne: joueursEnLigne().length, enCours: [...parties.values()].filter(p => !['lobby', 'fin'].includes(p.phase)).length });
+});
+
+// Blocs « communauté » de l'accueil : joueurs en ligne, meilleurs de la semaine, derniers succès.
+let cacheCommu: { t: number; semaine: unknown; succes: unknown } | null = null;
+app.get('/api/communaute', async (_req, res) => {
+  if (!cacheCommu || Date.now() - cacheCommu.t > 20_000) {
+    cacheCommu = { t: Date.now(), semaine: await db.classement(5, Date.now() - 7 * 24 * 3600_000), succes: await db.succesRecents(6) };
+  }
+  const enLigne = joueursEnLigne().sort((a, b) => b.niveau - a.niveau).slice(0, 24)
+    .map(({ u, niveau }) => ({ id: u.id, nom: u.nom, apparence: u.apparence, fournisseur: u.fournisseur, discord: !!u.discord, niveau }));
+  res.json({ enLigne, nbEnLigne: joueursEnLigne().length, semaine: cacheCommu.semaine, succes: cacheCommu.succes, enCours: [...parties.values()].filter(p => !['lobby', 'fin'].includes(p.phase)).length });
+});
+
+app.get('/api/profil/:id', async (req, res) => {
+  const u = await db.utilisateur(String(req.params.id));
+  if (!u) return res.status(404).json({ erreur: 'Ce joueur est introuvable.' });
+  const stats = await db.statistiques(u.id);
+  await db.majSucces(u.id, stats); // succès gagnés avant leur création : rattrapés ici
+  const obtenus = await db.succesDe(u.id);
+  const p = publicUtilisateur(u);
+  res.json({
+    utilisateur: { id: p.id, nom: p.nom, apparence: p.apparence, fournisseur: p.fournisseur, discord: p.discord, cree_le: u.cree_le },
+    enLigne: joueursEnLigne().some(x => x.u.id === u.id),
+    stats, succes: SUCCES_PUBLICS.map(x => ({ ...x, obtenu_le: obtenus.get(x.cle) || null })),
+    parties: await db.dernieresParties(u.id, 8),
+  });
 });
 app.get('/api/invitation/:lien', (req, res) => {
   const p = partieParLien(String(req.params.lien).toUpperCase());
@@ -185,7 +380,11 @@ app.get('/api/partie/:code', (req, res) => {
   if (!p) return res.status(404).json({ erreur: 'Partie introuvable.' });
   res.json({ resume: p.resumeLobby() });
 });
-app.get('/api/classement', async (_req, res) => res.json({ classement: (await db.classement(30)).map(l => ({ ...l, apparence: lireApparence(l.apparence) })) }));
+app.get('/api/classement', async (req, res) => {
+  const semaine = req.query.periode === 'semaine';
+  const l = await db.classement(30, semaine ? Date.now() - 7 * 24 * 3600_000 : 0);
+  res.json({ classement: l.map(x => ({ ...x, apparence: lireApparence(x.apparence) })) });
+});
 
 // ---------- Fichiers ----------
 app.use('/polices/fell-sc', express.static(path.join(racine, 'node_modules/@fontsource/im-fell-english-sc'), { maxAge: '7d' }));
@@ -198,7 +397,7 @@ app.use('/lib/three', express.static(path.join(racine, 'node_modules/three'), { 
 app.use('/lib/three-fire', express.static(path.join(racine, 'node_modules/@wolffo/three-fire/dist'), { maxAge: '7d' }));
 app.use(express.static(path.join(racine, 'public'), { index: false, maxAge: 0 }));
 const page = (_req: express.Request, res: express.Response) => res.sendFile(path.join(racine, 'public/index.html'));
-for (const r of ['/', '/join/:lien', '/partie/:code', '/obs/:code', '/prive/:code', '/classement', '/profil']) app.get(r, page);
+for (const r of ['/', '/join/:lien', '/partie/:code', '/obs/:code', '/prive/:code', '/classement', '/profil', '/profil/:id']) app.get(r, page);
 
 // ---------- Temps réel ----------
 
@@ -210,6 +409,7 @@ io.use(async (socket, next) => {
   try {
     const u = await db.utilisateurDeSession(decodeURIComponent(lireCookie(socket.handshake.headers.cookie, COOKIE) || ''));
     socket.data.u = u ? publicUtilisateur(u) : null;
+    if (u) socket.data.niveau = await niveauDe(u.id);
   } catch (e) { console.error('[session]', e); socket.data.u = null; }
   next();
 });
@@ -262,9 +462,26 @@ const bus = (pRef: { p?: Partie }) => ({
   annonce: (cle: string, texte: string, audio?: string) => { if (!pRef.p) return; io.to('p:' + pRef.p.code).to('obs:' + pRef.p.code).emit('annonce', { cle, texte, audio }); },
   animation: (type: string, data?: Record<string, unknown>) => { if (!pRef.p) return; io.to('p:' + pRef.p.code).to('obs:' + pRef.p.code).emit('animation', { type, ...data }); },
   fin: (p: Partie) => {
-    db.enregistrerPartie(p.code, p.vainqueur!, p.joueurs.map(j => ({
-        utilisateur_id: j.id, role: j.role!, camp: ROLES[j.role!].camp, gagne: p.gagne(j), survivant: j.vivant,
-      }))).catch(e => console.error('[stats]', e));
+    (async () => {
+      await db.enregistrerPartie(p.code, p.vainqueur!, p.joueurs.map(j => ({
+        utilisateur_id: j.id, role: j.role!, camp: ROLES[j.role!].camp, gagne: p.gagne(j), survivant: j.vivant, hote: j.id === p.hoteId,
+      })));
+      // Progression : XP, niveau et succès débloqués, envoyés à chaque joueur.
+      for (const j of p.joueurs) {
+        const st = await db.statistiques(j.id);
+        const avant = niveaux.get(j.id) ?? j.niveau ?? 1;
+        niveaux.set(j.id, st.niveau); j.niveau = st.niveau;
+        for (const s of io.sockets.sockets.values()) if (s.data.u?.id === j.id) s.data.niveau = st.niveau;
+        const nouveaux = await db.majSucces(j.id, st);
+        io.to('u:' + j.id).emit('progression', {
+          xp: st.xp, niveau: st.niveau, xpNiveau: st.xpNiveau, xpSuivant: st.xpSuivant, monte: st.niveau > avant,
+          gain: xpPartie(p.gagne(j), j.vivant),
+          succes: SUCCES_PUBLICS.filter(x => nouveaux.includes(x.cle)),
+        });
+      }
+      cacheCommu = null;
+      diffuser(p);
+    })().catch(e => console.error('[stats]', e));
   },
 });
 
@@ -277,7 +494,7 @@ function creerPartie(hote: Membre, reglages: Partial<Reglages>) {
   return p;
 }
 
-const membreDe = (u: ReturnType<typeof publicUtilisateur>): Membre => ({ id: u.id, nom: u.nom, avatar: u.avatar, invite: u.type === 'invite', apparence: u.apparence });
+const membreDe = (u: UPublic, niveau?: number): Membre => ({ id: u.id, nom: u.nom, avatar: null, invite: u.type === 'invite', apparence: u.apparence, fournisseur: u.discord ? 'discord' : u.fournisseur, niveau: niveau ?? niveaux.get(u.id) ?? 1 });
 type Ack = (r: unknown) => void;
 const sur = (socket: Socket, evt: string, f: (data: any) => unknown) => {
   socket.on(evt, async (data: any, ack?: Ack) => {
@@ -294,7 +511,7 @@ const sur = (socket: Socket, evt: string, f: (data: any) => unknown) => {
 };
 
 io.on('connection', (socket) => {
-  const u = socket.data.u as ReturnType<typeof publicUtilisateur> | null;
+  const u = socket.data.u as UPublic | null;
 
   // Overlay OBS : accès avec la clé secrète de la partie, vue publique uniquement.
   sur(socket, 'obs', ({ code, cle }) => {
@@ -312,7 +529,7 @@ io.on('connection', (socket) => {
 
   sur(socket, 'creer', ({ reglages }) => {
     if (!limite('creer:' + u.id, 6, 60_000)) throw new ErreurJeu('Tu crées beaucoup de parties, patiente un peu.');
-    const p = creerPartie(membreDe(u), { ...(reglages || {}), nom: reglages?.nom || `Partie de ${u.nom}` });
+    const p = creerPartie(membreDe(u, socket.data.niveau), { ...(reglages || {}), nom: reglages?.nom || `Partie de ${u.nom}` });
     return { code: p.code };
   });
 
@@ -321,7 +538,7 @@ io.on('connection', (socket) => {
     if (!p) throw new ErreurJeu("Cette partie n'existe plus.");
     const ancienne = partieCourante();
     if (ancienne && ancienne !== p) socket.leave('p:' + ancienne.code);
-    const statut = p.entrer(membreDe(u), String(motDePasse || ''));
+    const statut = p.entrer(membreDe(u, socket.data.niveau), String(motDePasse || ''));
     socket.data.code = p.code;
     socket.data.prive = !!prive;
     socket.join('p:' + p.code);
@@ -454,7 +671,8 @@ serveur.listen(config.port, () => {
   console.log(`\n  La Meute tourne sur http://localhost:${config.port}`);
   console.log(`  Adresse publique : ${config.urlPublique}`);
   console.log(`  Base de données : ${db.typeBase()}`);
-  console.log(`  Connexion Discord : ${config.discord ? 'activée (redirection : ' + urlRetourDiscord() + ')' : 'non configurée (mode invité uniquement)'}\n`);
+  console.log(`  Connexion Discord : ${config.discord ? 'activée (redirection : ' + urlRetourDiscord() + ')' : 'non configurée'}`);
+  console.log(`  Connexion Google : ${config.google ? 'activée (redirection : ' + urlRetourGoogle() + ')' : 'non configurée'}\n`);
 });
 
 export { app, serveur, parties };
