@@ -235,7 +235,7 @@ function majVoix(p: Partie) {
 
 const bus = (pRef: { p?: Partie }) => ({
   changement: () => pRef.p && diffuser(pRef.p),
-  annonce: (cle: string, texte: string) => { if (!pRef.p) return; io.to('p:' + pRef.p.code).to('obs:' + pRef.p.code).emit('annonce', { cle, texte }); },
+  annonce: (cle: string, texte: string, audio?: string) => { if (!pRef.p) return; io.to('p:' + pRef.p.code).to('obs:' + pRef.p.code).emit('annonce', { cle, texte, audio }); },
   animation: (type: string, data?: Record<string, unknown>) => { if (!pRef.p) return; io.to('p:' + pRef.p.code).to('obs:' + pRef.p.code).emit('animation', { type, ...data }); },
   fin: (p: Partie) => {
     db.enregistrerPartie(p.code, p.vainqueur!, p.joueurs.map(j => ({
