@@ -6,6 +6,7 @@
 - **Logo Discord** : [Simple Icons](https://simpleicons.org) — domaine public (CC0). Le logo Google du bouton de connexion est la marque de Google, utilisée selon ses consignes pour « Continuer avec Google ».
 - **Polices** : Fredoka et Nunito — SIL Open Font License.
 - **Personnages** : villageois dessinés en code pour La Meute (`public/js/perso.js`), un différent par joueur.
+- **Feu de camp 3D** : [three.js](https://threejs.org) (licence MIT) et [@wolffo/three-fire](https://github.com/wolffo/three-fire) (licence MIT, feu volumétrique d'après mattatz/THREE.Fire) ; pierres, bûches, braises et fumée modelées en code (`public/js/feu3d.js`).
 - **Décors, cartes, textures et anneaux** : peints par code pour La Meute (`outils-art/`).
 
 
