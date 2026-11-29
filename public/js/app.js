@@ -311,7 +311,8 @@ function majPartie() {
   }
   sons.ambiance(p.phase === 'nuit' ? 'nuit' : 'jour');
   document.body.className = (p.phase === 'nuit' ? 'nuit' : p.phase === 'distribution' ? 'crepuscule' : 'jour') + ' en-jeu';
-  $('.jeu').classList.toggle('avec-rassemblement', p.phase === 'lobby');
+  $('.jeu').classList.toggle('avec-rassemblement', p.phase === 'lobby' && !!E.vue.moi.estHote);
+  $('.jeu').classList.toggle('avec-resume', p.phase === 'lobby' && !E.vue.moi.estHote);
   majEnseigne(); majTable(); majRassemblement(); majCote(); majBasGauche(); majConsigne();
   // Les nouveaux messages apparaissent en bulle au-dessus de leur auteur
   const dernier = p.messages.at(-1)?.id || 0;
@@ -399,6 +400,7 @@ function majTable(racine = $('#table'), vue = E.vue) {
       el = document.createElement('div'); el.className = 'joueur'; el.dataset.id = j.id;
       el.innerHTML = `<div class="anneau-sol"></div><div class="perso">${perso(j.id)}</div><div class="pastilles"></div><div class="jetons"></div><div class="marque"></div><div class="etiquette-nom"></div>`;
       el.addEventListener('click', () => clicMedaillon(j.id));
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (E.mode !== 'obs') popoverJoueur(j.id, e.clientX, e.clientY); });
       racine.append(el);
     }
     const role = moi ? roleAffiche(j) : (j.role || null);
@@ -423,7 +425,7 @@ function majTable(racine = $('#table'), vue = E.vue) {
     if ($('.jetons', el).dataset.v !== jetons) { $('.jetons', el).innerHTML = jetons; $('.jetons', el).dataset.v = jetons; }
     const marque = choisi ? `<span class="cible-marque">${art.icone(ICONES_ACTION[typeCible] || 'cible')}</span>` : '';
     if ($('.marque', el).dataset.v !== marque) { $('.marque', el).innerHTML = marque; $('.marque', el).dataset.v = marque; }
-    const nom = `${j.avatar ? avatarHTML(j) : ''}<span>${h(j.nom)}</span>`;
+    const nom = `${p.hoteId === j.id ? `<i class="couronne-nom" title="Chef de la partie">${art.icone('couronne')}</i>` : ''}${j.avatar ? avatarHTML(j) : ''}<span>${h(j.nom)}</span>${j.pret ? `<i class="pret-nom" title="Prêt">${art.icone('ok')}</i>` : ''}`;
     if ($('.etiquette-nom', el).dataset.v !== nom) { $('.etiquette-nom', el).innerHTML = nom; $('.etiquette-nom', el).dataset.v = nom; }
   });
   for (const el of racine.querySelectorAll('.joueur')) if (!presents.has(el.dataset.id)) { el.style.opacity = 0; setTimeout(() => el.remove(), 500); }
@@ -504,7 +506,7 @@ function majConsigne() {
 
 // ----- Panneau de droite : chat et journal -----
 const NOMS_CANAUX = { village: 'Village', loups: 'Meute', morts: 'Morts' };
-const ICONES_GENRE = { mort: 'crane', vote: 'vote', annonce: 'lune', info: 'feu' };
+const ICONES_GENRE = { mort: 'crane', vote: 'vote', annonce: 'lune', info: 'feu', pret: 'ok' };
 // Ligne d'annonce dans le chat (arrivées, départs, morts, votes, étapes de la partie)
 function ligneSysteme(m) {
   const ico = m.genre === 'annonce' ? (['jour', 'debat', 'vote', 'verdict'].includes(m.cle) || m.cle?.startsWith('fin') ? 'soleil' : 'lune') : (ICONES_GENRE[m.genre] || 'feu');
@@ -579,18 +581,26 @@ function majBasGauche() {
       if (masque() && p.phase === 'nuit') etat = 'Nuit';
       const ouvert = v.transmet();
       voix = `<div class="commandes-voix verre fonce">
-        <button class="btn-ico ${v.r.micOuvert ? (ouvert ? 'on' : '') : 'off'}" id="b-micro" title="${v.r.micOuvert ? 'Couper le micro' : 'Activer le micro'}">${art.icone(v.r.micOuvert ? 'micro' : 'microOff')}</button>
+        <button class="btn-ico ${v.sansMicro ? 'off' : v.r.micOuvert ? (ouvert ? 'on' : '') : 'off'}" id="b-micro" title="${v.sansMicro ? 'Activer mon micro' : v.r.micOuvert ? 'Couper mon micro' : 'Activer mon micro'}">${art.icone(!v.sansMicro && v.r.micOuvert ? 'micro' : 'microOff')}</button>
         <span class="etat-voix">${h(etat)}${v.r.ptt ? '<br>appuyer pour parler' : ''}</span>
         <button class="btn-ico" id="b-quitter-voix" title="Quitter le vocal">${art.icone('porte')}</button></div>`;
     }
   }
+  if (p.reglages.vocal && moi.statut === 'joueur' && !E.vocalAuto && !v?.actif) { E.vocalAuto = true; setTimeout(rejoindreVocal, 400); }
   majReactions();
-  const sig = carte + voix;
+  const pret = p.phase === 'lobby' && moi.statut === 'joueur'
+    ? `<button class="btn ${p.joueurs.find(j => j.id === moi.id)?.pret ? 'mousse' : 'clair'} bouton-pret" id="b-pret">${art.icone('ok')} ${p.joueurs.find(j => j.id === moi.id)?.pret ? 'Prêt !' : 'Je suis prêt'}</button>` : '';
+  const sig = carte + voix + pret;
   if (el.dataset.v === sig) return; el.dataset.v = sig;
   el.innerHTML = sig;
   $('#ma-carte')?.addEventListener('click', () => masque() ? modaleTelephone() : montrerRevelation(true));
   $('#b-voix')?.addEventListener('click', rejoindreVocal);
-  $('#b-micro')?.addEventListener('click', () => { E.vocal.basculerMicro(); majBasGauche(); });
+  $('#b-pret')?.addEventListener('click', () => faire('pret', {}));
+  $('#b-micro')?.addEventListener('click', async () => {
+    if (E.vocal.sansMicro) { try { await E.vocal.micro(); E.vocal.sansMicro = false; } catch { return toast("Autorise l'accès au micro dans ton navigateur pour parler.", true); } }
+    else E.vocal.basculerMicro();
+    majBasGauche();
+  });
   $('#b-quitter-voix')?.addEventListener('click', () => { E.vocal.quitter(); E.parlent.clear(); majBasGauche(); majTable(); });
 }
 
@@ -608,8 +618,11 @@ async function rejoindreVocal() {
     onParle: (id, actif) => { actif ? E.parlent.add(id) : E.parlent.delete(id); majParole(id); },
     onChange: () => { clearTimeout(E._vb); E._vb = setTimeout(majBasGauche, 30); },
   });
-  try { await E.vocal.rejoindre(); }
-  catch (e) { toast(e.name === 'NotAllowedError' ? "Autorise l'accès au micro dans ton navigateur pour parler." : 'Impossible de rejoindre le vocal : ' + e.message, true); }
+  try {
+    await E.vocal.rejoindre();
+    if (E.vocal.sansMicro) toast(E.vocal.erreurMicro?.name === 'NotAllowedError' ? "Tu écoutes le vocal. Autorise le micro dans ton navigateur pour parler." : 'Tu écoutes le vocal (aucun micro détecté).');
+  }
+  catch (e) { toast('Impossible de rejoindre le vocal : ' + e.message, true); }
   majBasGauche();
 }
 
@@ -617,74 +630,120 @@ async function rejoindreVocal() {
 function majRassemblement() {
   const el = $('#rassemblement'); if (!el) return;
   const { partie: p, moi } = E.vue;
-  const cote = $('#cote');
-  if (p.phase !== 'lobby') { el.innerHTML = ''; return; }
+  if (p.phase !== 'lobby') { el.innerHTML = ''; el.className = ''; return; }
   const hote = moi.estHote;
-  const r = p.reglages;
-  const garderScroll = $('.contenu', el)?.scrollTop || 0;
-  const focus = document.activeElement?.id;
-  if (focus === 'mdp') return; // ne pas interrompre la saisie du mot de passe
+  const r = { ...p.reglages, ...(E.reglagesLocaux || {}) };
+  const focus = document.activeElement;
+  if (focus?.id === 'mdp' || focus?.classList?.contains('saisie-duree')) return; // ne pas interrompre une saisie
+  if (E.maintien) return; // un bouton + / − est maintenu : on ne redessine pas
   const lien = `${location.origin}/join/${p.lien || ''}`;
   const roles = ['loup', 'voyante', 'sorciere', 'chasseur', 'salvateur', 'cupidon', 'petitefille', 'corbeau', 'ancien', 'idiot'];
-  const inter = (nom, label, val) => `<label class="interrupteur"><span>${label}</span><input type="checkbox" data-r="${nom}" ${val ? 'checked' : ''} ${hote ? '' : 'disabled'}></label>`;
-  const compteur = (nom, val, label) => `<div class="compo ligne"><span>${label}</span>${hote ? `<span class="compteur" data-c="${nom}"><button type="button" data-d="-1">−</button><b>${val}</b><button type="button" data-d="1">+</button></span>` : `<b>${val}</b>`}</div>`;
   const nbRoles = roles.reduce((s, x) => s + (r.composition[x] || 0), 0);
-  const nbVillageois = Math.max(0, Math.max(5, p.joueurs.length) - nbRoles);
-  const tropDeRoles = nbRoles > Math.max(5, p.joueurs.length);
-  el.innerHTML = `<div class="rassemblement verre"><div class="contenu">
-    <div class="section"><h3>${art.icone('lien')} Inviter</h3>
-      ${hote ? `<div class="ligne-lien"><code>${p.lienActif ? (masque() ? h(location.host) + '/join/••••••' : h(lien)) : 'Lien désactivé'}</code>
-        <button class="btn mini" data-h="copier" ${p.lienActif ? '' : 'disabled'}>Copier</button></div>
-        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
-          <button class="btn mini clair" data-h="regenerer">${art.icone('recharger')} Nouveau lien</button>
-          ${p.lienActif ? `<button class="btn mini clair" data-h="revoquer">${art.icone('ban')} Désactiver</button>` : ''}</div>
-        <p class="petit" style="margin:8px 0 0">Code de la partie : <b class="titre">${masque() ? '••••' : h(p.code)}</b></p>`
-        : `<p class="petit" style="margin:0">Code de la partie : <b class="titre" style="font-size:18px">${masque() ? '••••' : h(p.code)}</b></p>`}
-    </div>
-    ${hote ? `<div class="section"><h3>${art.icone('gens')} Admission</h3>
-      <div class="segment" style="margin-bottom:8px"><button data-adm="auto" class="${r.admission === 'auto' ? 'actif' : ''}">Automatique</button><button data-adm="manuelle" class="${r.admission === 'manuelle' ? 'actif' : ''}">Sur validation</button></div>
-      <label class="interrupteur"><span>Inscriptions ouvertes</span><input type="checkbox" data-h="ouvert" ${p.verrouillee ? '' : 'checked'}></label>
-      ${p.attente?.length ? `<ul class="liste-attente">${p.attente.map(a => `<li>${avatarHTML(a)}<span class="n">${h(a.nom)}</span>
+  const places = Math.max(5, p.joueurs.length);
+  const nbVillageois = Math.max(0, places - nbRoles);
+  const tropDeRoles = nbRoles > places;
+  const prets = p.joueurs.filter(j => j.pret).length;
+  const code = masque() ? '••••••' : h(p.code);
+
+  // ----- Joueur (pas chef) : petit encadré qui résume la partie
+  if (!hote) {
+    el.className = 'resume-zone';
+    const puces = [...roles.filter(x => r.composition[x]).map(x => [x, r.composition[x]]), ['villageois', nbVillageois]]
+      .filter(([, n]) => n > 0).map(([x, n]) => `<span class="puce-role" title="${h(E.roles[x].nom)}">${art.sigil(x)}<b>${n}</b></span>`).join('');
+    el.innerHTML = `<div class="resume-partie verre">
+      <div class="resume-tete"><span class="titre">${h(p.reglages.nom || 'Partie')}</span><span class="code-partie">${code}</span></div>
+      <div class="puces-roles">${puces}</div>
+      <div class="resume-regles"><span>${art.icone('soleil')} Débat <b>${r.dureeDebat} s</b></span><span>${art.icone('vote')} Vote <b>${r.dureeVote} s</b></span><span>${art.icone('lune')} Nuit <b>${r.dureeEtapeNuit} s</b></span></div>
+      <div class="resume-pied">${r.vocal ? `<span>${art.icone('micro')} Vocal</span>` : ''}${r.mortsVoientRoles ? `<span>${art.icone('crane')} Les morts voient les rôles</span>` : ''}<span class="droite">${prets}/${p.joueurs.length} prêts</span></div>
+    </div>`;
+    return;
+  }
+
+  // ----- Chef de la partie : panneau à onglets
+  el.className = '';
+  const onglet = E.ongletSalon || 'roles';
+  const garderScroll = $('.contenu', el)?.scrollTop || 0;
+  const inter = (nom, label, val, detail = '') => `<label class="interrupteur"><span>${label}${detail ? `<small>${detail}</small>` : ''}</span><input type="checkbox" data-r="${nom}" ${val ? 'checked' : ''}></label>`;
+  const stepper = (nom, val, unite = '') => `<span class="stepper" data-c="${nom}"><button type="button" data-d="-1" aria-label="Moins">−</button>`
+    + `<input class="saisie-duree" data-v="${nom}" type="text" inputmode="numeric" value="${val}" aria-label="${nom}"><i>${unite}</i>`
+    + `<button type="button" data-d="1" aria-label="Plus">+</button></span>`;
+  const tuile = (x, n, fixe = false) => `<div class="tuile-role ${n ? 'active' : ''}">
+      <span class="ico-role role-${x}">${art.sigil(x)}</span><span class="nom-role">${h(E.roles[x].nom)}</span>
+      ${fixe ? `<b class="compte-role">${n}</b>` : `<span class="mini-stepper" data-c="${x}"><button type="button" data-d="-1">−</button><b>${n}</b><button type="button" data-d="1">+</button></span>`}</div>`;
+
+  const pageRoles = `
+    ${inter('compoAuto', 'Composition automatique', r.compoAuto, 'Se coupe dès que tu modifies un rôle')}
+    <div class="grille-roles">${roles.map(x => tuile(x, r.composition[x] || 0)).join('')}${tuile('villageois', nbVillageois, true)}</div>
+    ${tropDeRoles ? `<p class="alerte-compo">${nbRoles} rôles pour ${places} joueurs : retire un rôle ou attends d'autres joueurs.</p>` : ''}
+    <div class="ligne-reglage"><span>Joueurs maximum</span>${stepper('maxJoueurs', r.maxJoueurs)}</div>`;
+  const pageRegles = `
+    <div class="ligne-reglage"><span>${art.icone('soleil')} Débat</span>${stepper('dureeDebat', r.dureeDebat, 's')}</div>
+    <div class="ligne-reglage"><span>${art.icone('vote')} Vote</span>${stepper('dureeVote', r.dureeVote, 's')}</div>
+    <div class="ligne-reglage"><span>${art.icone('lune')} Action de nuit</span>${stepper('dureeEtapeNuit', r.dureeEtapeNuit, 's')}</div>
+    <div class="ligne-reglage"><span>En cas d'égalité</span><span class="segment"><button data-eg="personne" class="${r.egalite === 'personne' ? 'actif' : ''}">Personne</button><button data-eg="aleatoire" class="${r.egalite === 'aleatoire' ? 'actif' : ''}">Au hasard</button></span></div>
+    ${inter('vocal', 'Vocal intégré', r.vocal)}
+    ${inter('mortsVoientRoles', 'Les morts voient les rôles', r.mortsVoientRoles)}`;
+  const pageAcces = `
+    <div class="ligne-reglage"><span>Admission</span><span class="segment"><button data-adm="auto" class="${r.admission === 'auto' ? 'actif' : ''}">Automatique</button><button data-adm="manuelle" class="${r.admission === 'manuelle' ? 'actif' : ''}">Sur validation</button></span></div>
+    <label class="interrupteur"><span>Inscriptions ouvertes</span><input type="checkbox" data-h="ouvert" ${p.verrouillee ? '' : 'checked'}></label>
+    ${inter('spectateurs', 'Spectateurs autorisés', r.spectateurs)}
+    ${p.attente?.length ? `<ul class="liste-attente">${p.attente.map(a => `<li>${avatarHTML(a)}<span class="n">${h(a.nom)}</span>
         <button class="btn-ico on" style="width:32px;height:32px" data-acc="${a.id}" title="Accepter">${art.icone('ok')}</button>
         <button class="btn-ico off" style="width:32px;height:32px" data-ref="${a.id}" title="Refuser">${art.icone('croix')}</button></li>`).join('')}</ul>
-        <div style="display:flex;gap:6px;margin-top:8px"><button class="btn mini" data-h="tirer">${art.icone('des')} Tirer au sort</button>
-        <span class="compteur" data-c="tirage"><button type="button" data-d="-1">−</button><b>${E.tirage || 1}</b><button type="button" data-d="1">+</button></span></div>`
-        : `<p class="petit">${r.admission === 'manuelle' ? 'Les demandes apparaîtront ici.' : "Personne dans la file d'attente."}</p>`}
-    </div>` : p.nbAttente ? `<p class="petit">${p.nbAttente} personne(s) en attente d'une place.</p>` : ''}
-    <div class="section"><h3>Composition</h3>
-      ${hote ? inter('compoAuto', 'Composition automatique', r.compoAuto) : ''}
-      ${roles.map(x => compteur(x, r.composition[x] || 0, `${art.sigil(x)} ${E.roles[x].nom}`)).join('')}
-      <div class="compo ligne"><span>${art.sigil('villageois')} Villageois</span><b>${nbVillageois}</b></div>
-      ${tropDeRoles ? `<p class="alerte-compo">${nbRoles} rôles pour ${Math.max(5, p.joueurs.length)} joueurs : retire un rôle ou attends d'autres joueurs.</p>` : ''}
-      ${compteur('maxJoueurs', r.maxJoueurs, 'Joueurs maximum')}
+        <div style="display:flex;gap:6px;margin-top:8px;align-items:center"><button class="btn mini" data-h="tirer">${art.icone('des')} Tirer au sort</button>
+        <span class="mini-stepper" data-c="tirage"><button type="button" data-d="-1">−</button><b>${E.tirage || 1}</b><button type="button" data-d="1">+</button></span></div>`
+      : `<p class="petit">${r.admission === 'manuelle' ? 'Les demandes apparaîtront ici.' : "Personne dans la file d'attente."}</p>`}
+    <label class="champ" style="margin-top:6px"><span>Mot de passe (facultatif)</span><input type="password" id="mdp" value="${h(r.motDePasse || '')}" placeholder="Aucun"></label>
+    <div class="boutons-acces"><button class="btn mini clair" data-h="regenerer">${art.icone('recharger')} Nouveau lien</button>
+      ${p.lienActif ? `<button class="btn mini clair" data-h="revoquer">${art.icone('ban')} Désactiver le lien</button>` : ''}</div>
+    <h4 class="sous-titre-panneau">${art.icone('ecran')} Mode Streamer</h4>
+    <p class="explication-streamer">Sur ton stream, les viewers voient le village, les annonces et le chat du jour, mais jamais ton rôle, tes cartes ni la meute. La nuit, tout ce qui pourrait te trahir disparaît de l'écran OBS.</p>
+    <div class="boutons-acces"><button class="btn mini" data-h="obs">${art.icone('lien')} Lien OBS 16:9</button>
+      <button class="btn mini clair" data-h="obs-transp">Lien OBS transparent</button>
+      <button class="btn mini clair" data-h="tel">${art.icone('tel')} Écran privé</button></div>`;
+
+  el.innerHTML = `<div class="rassemblement verre">
+    <div class="entete-salon">
+      <div class="invitation"><span class="code-partie" title="Code de la partie">${code}</span>
+        <button class="btn mini braise" data-h="copier" ${p.lienActif ? '' : 'disabled'}>${art.icone('lien')} Copier le lien d'invitation</button></div>
+      <div class="onglets-salon">${[['roles', 'Rôles'], ['regles', 'Règles'], ['acces', `Accès${p.attente?.length ? ` <i class="pastille-n">${p.attente.length}</i>` : ''}`]].map(([k, t]) => `<button data-onglet="${k}" class="${onglet === k ? 'actif' : ''}">${t}</button>`).join('')}</div>
     </div>
-    <div class="section"><h3>Règles</h3>
-      ${compteur('dureeDebat', r.dureeDebat, 'Débat (s)')}${compteur('dureeVote', r.dureeVote, 'Vote (s)')}${compteur('dureeEtapeNuit', r.dureeEtapeNuit, 'Action de nuit (s)')}
-      <div class="compo ligne" style="margin:6px 0"><span>En cas d'égalité</span>${hote ? `<span class="segment"><button data-eg="personne" class="${r.egalite === 'personne' ? 'actif' : ''}">Personne</button><button data-eg="aleatoire" class="${r.egalite === 'aleatoire' ? 'actif' : ''}">Au hasard</button></span>` : `<b>${r.egalite === 'personne' ? 'Personne' : 'Au hasard'}</b>`}</div>
-      ${inter('vocal', 'Vocal intégré', r.vocal)}${inter('publique', 'Visible dans le lobby', r.publique)}
-      ${inter('spectateurs', 'Spectateurs autorisés', r.spectateurs)}${inter('mortsVoientRoles', 'Les morts voient les rôles', r.mortsVoientRoles)}
-      ${hote ? `<label class="champ" style="margin-top:6px"><span>Mot de passe (facultatif)</span><input type="password" id="mdp" value="${h(r.motDePasse || '')}" placeholder="Aucun"></label>` : r.protegee ? '<p class="petit">Partie protégée par mot de passe.</p>' : ''}
-    </div>
-    ${hote ? `<div class="section"><h3>${art.icone('ecran')} Mode Streamer</h3>
-      <button class="btn mini plein" data-h="obs">${art.icone('lien')} Copier le lien OBS (16:9)</button>
-      <button class="btn mini plein clair" style="margin-top:6px" data-h="obs-transp">Copier le lien OBS (overlay transparent)</button>
-      <button class="btn mini plein clair" style="margin-top:6px" data-h="tel">${art.icone('tel')} Écran privé sur téléphone</button></div>` : ''}
-  </div>
-  <div class="pied">${hote ? `<button class="btn braise grand plein" data-h="lancer" ${p.joueurs.length < 5 ? 'disabled' : ''}>Lancer la partie</button>
-    <span class="petit" style="text-align:center">${p.joueurs.length < 5 ? `Encore ${5 - p.joueurs.length} joueur(s) pour commencer` : `${p.joueurs.length} joueurs prêts`}</span>`
-    : `<span class="petit italique" style="text-align:center;font-size:17px">L'hôte lancera la partie quand le village sera prêt.</span>`}</div></div>`;
+    <div class="contenu">${onglet === 'roles' ? pageRoles : onglet === 'regles' ? pageRegles : pageAcces}</div>
+    <div class="pied"><button class="btn braise grand plein" data-h="lancer" ${p.joueurs.length < 5 ? 'disabled' : ''}>Lancer la partie</button>
+      <span class="petit" style="text-align:center">${p.joueurs.length < 5 ? `Encore ${5 - p.joueurs.length} joueur(s) pour commencer` : `${p.joueurs.length} joueurs · ${prets} prêt${prets > 1 ? 's' : ''}`}</span></div></div>`;
   $('.contenu', el).scrollTop = garderScroll;
-  if (!hote) return;
+
+  const BORNES = { dureeDebat: [10, 600, 5], dureeVote: [10, 180, 5], dureeEtapeNuit: [5, 120, 5], maxJoueurs: [5, 16, 1] };
   const maj = (reglages) => faire('hote', { action: 'reglages', reglages });
+  // Envoi groupé des durées (pendant qu'on maintient le bouton, la valeur monte progressivement à l'écran)
+  const envoyerLocal = () => { const l = E.reglagesLocaux; E.reglagesLocaux = null; if (l) maj(l); };
+  const changer = (c, d) => {
+    const [mn, mx, pas] = BORNES[c];
+    const v = Math.min(mx, Math.max(mn, (r[c] = (E.reglagesLocaux?.[c] ?? p.reglages[c]) + d * pas)));
+    E.reglagesLocaux = { ...(E.reglagesLocaux || {}), [c]: v };
+    const inp = $(`[data-v="${c}"]`, el); if (inp) inp.value = v;
+  };
+  el.onpointerdown = (e) => {
+    const b = e.target.closest('.stepper [data-d]'); if (!b) return;
+    e.preventDefault();
+    const c = b.closest('[data-c]').dataset.c, d = +b.dataset.d;
+    changer(c, d); E.maintien = true;
+    let delai = 420;
+    const repeter = () => { changer(c, d); delai = Math.max(45, delai * .8); E._rep = setTimeout(repeter, delai); };
+    E._rep = setTimeout(repeter, delai);
+    const fin = () => { clearTimeout(E._rep); E.maintien = false; envoyerLocal(); removeEventListener('pointerup', fin); removeEventListener('pointercancel', fin); };
+    addEventListener('pointerup', fin); addEventListener('pointercancel', fin);
+  };
   el.onclick = async (e) => {
     const b = e.target.closest('button, [data-h]'); if (!b) return;
     const act = b.dataset.h;
+    if (b.dataset.onglet) { E.ongletSalon = b.dataset.onglet; return majRassemblement(); }
+    if (b.closest('.stepper')) return; // géré au pointerdown
     if (b.dataset.d) {
       const c = b.closest('[data-c]').dataset.c, d = +b.dataset.d;
       if (c === 'tirage') { E.tirage = Math.max(1, Math.min(16, (E.tirage || 1) + d)); return majRassemblement(); }
-      const pas = c.startsWith('duree') ? (c === 'dureeDebat' ? 15 : 5) : 1;
-      if (roles.includes(c)) return maj({ compoAuto: false, composition: { ...r.composition, [c]: (r.composition[c] || 0) + d } });
-      return maj({ [c]: r[c] + d * pas });
+      if (roles.includes(c)) return maj({ compoAuto: false, composition: { ...p.reglages.composition, [c]: (p.reglages.composition[c] || 0) + d } });
+      return;
     }
     if (b.dataset.adm) return maj({ admission: b.dataset.adm });
     if (b.dataset.eg) return maj({ egalite: b.dataset.eg });
@@ -698,6 +757,21 @@ function majRassemblement() {
     if (act === 'tel') return modaleTelephone();
     if (act === 'lancer') return faire('hote', { action: 'lancer' });
   };
+  // Saisie directe d'une durée : on clique sur le chiffre et on tape
+  el.onkeydown = (e) => { if (e.target.classList.contains('saisie-duree') && e.key === 'Enter') e.target.blur(); };
+  // (focusin / focusout n'existent pas en propriété « on… » : on les branche une seule fois)
+  E.surSaisieDuree = (e) => {
+    const t = e.target; if (!t.classList.contains('saisie-duree')) return;
+    const c = t.dataset.v, [mn, mx] = BORNES[c];
+    const n = parseInt(t.value, 10);
+    if (Number.isFinite(n)) maj({ [c]: Math.min(mx, Math.max(mn, n)) }); else t.value = p.reglages[c];
+    setTimeout(majRassemblement, 0);
+  };
+  if (!el._saisie) {
+    el._saisie = true;
+    el.addEventListener('focusin', (e) => { if (e.target.classList.contains('saisie-duree')) e.target.select(); });
+    el.addEventListener('focusout', (e) => E.surSaisieDuree?.(e));
+  }
   el.onchange = (e) => {
     const t = e.target;
     if (t.dataset.r) maj({ [t.dataset.r]: t.checked });
@@ -708,7 +782,7 @@ function majRassemblement() {
 
 // ----- Popover d'un joueur (volume, modération) -----
 function fermerPopover() { $('.popover')?.remove(); }
-function popoverJoueur(id) {
+function popoverJoueur(id, cx, cy) {
   fermerPopover();
   const { partie: p, moi } = E.vue;
   const j = p.joueurs.find(x => x.id === id); if (!j) return;
@@ -717,22 +791,24 @@ function popoverJoueur(id) {
   const d = document.createElement('div'); d.className = 'popover verre';
   const vol = E.vocal?.r.volumes[id] ?? 1;
   const role = roleAffiche(j);
-  d.innerHTML = `<h3>${avatarHTML(j)} ${h(j.nom)}</h3>
+  d.innerHTML = `<h3>${avatarHTML(j)} <span>${h(j.nom)}${p.hoteId === id ? `<small class="chef">${art.icone('couronne')} Chef de la partie</small>` : ''}</span></h3>
     ${role ? `<p class="petit" style="margin:0 0 6px">${art.sigil(role)} ${h(E.roles[role].nom)}</p>` : ''}
-    ${!j.connecte ? '<p class="petit">Déconnecté</p>' : ''}
-    ${id !== moi.id && E.vocal?.actif ? `<label class="champ"><span>Volume</span><input type="range" min="0" max="1" step="0.05" value="${vol}" data-vol></label>` : ''}
-    ${moi.estHote && id !== moi.id ? `
-      <button class="btn mini clair" data-p="muet">${art.icone(j.muet ? 'micro' : 'microOff')} ${j.muet ? 'Rendre la parole' : 'Rendre muet'}</button>
-      <button class="btn mini clair" data-p="transferer">${art.icone('couronne')} Donner l'hôte</button>
-      <button class="btn mini sang" data-p="expulser">${art.icone('porte')} Expulser</button>
-      <button class="btn mini sang" data-p="bannir">${art.icone('ban')} Bannir</button>` : ''}`;
+    ${!j.connecte ? '<p class="petit">Déconnecté</p>' : ''}${j.muet ? '<p class="petit">Micro coupé par le chef</p>' : ''}
+    ${id !== moi.id && E.vocal?.actif ? `<label class="champ"><span>Volume de sa voix</span><input type="range" min="0" max="1" step="0.05" value="${vol}" data-vol></label>` : ''}
+    ${moi.estHote && id !== moi.id ? `<div class="actions-chef">
+      <button class="btn mini clair" data-p="muet">${art.icone(j.muet ? 'micro' : 'microOff')} ${j.muet ? 'Réactiver son micro' : 'Couper son micro'}</button>
+      <button class="btn mini clair" data-p="transferer">${art.icone('couronne')} Nommer chef de la partie</button>
+      <button class="btn mini sang" data-p="expulser">${art.icone('porte')} Exclure de la partie</button>
+      <button class="btn mini sang" data-p="bannir">${art.icone('ban')} Bannir définitivement</button></div>` : ''}`;
   document.body.append(d);
-  const w = 250, x = Math.min(innerWidth - w - 10, Math.max(10, r.left + r.width / 2 - w / 2));
-  d.style.left = x + 'px'; d.style.top = Math.min(innerHeight - d.offsetHeight - 10, r.bottom + 6) + 'px';
+  const w = 260;
+  const x = cx != null ? Math.min(innerWidth - w - 10, cx + 4) : Math.min(innerWidth - w - 10, Math.max(10, r.left + r.width / 2 - w / 2));
+  const y = cy != null ? cy + 4 : r.bottom + 6;
+  d.style.left = x + 'px'; d.style.top = Math.max(10, Math.min(innerHeight - d.offsetHeight - 10, y)) + 'px';
   $('[data-vol]', d)?.addEventListener('input', (e) => E.vocal.volume(id, +e.target.value));
   d.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-p]')?.dataset.p; if (!a) return;
-    if ((a === 'bannir' || a === 'expulser') && !confirm(`${a === 'bannir' ? 'Bannir' : 'Expulser'} ${j.nom} ?`)) return;
+    if ((a === 'bannir' || a === 'expulser') && !confirm(`${a === 'bannir' ? 'Bannir définitivement' : 'Exclure de la partie'} ${j.nom} ?`)) return;
     await faire('hote', { action: a, id, valeur: a === 'muet' ? !j.muet : undefined }); fermerPopover();
   });
   setTimeout(() => document.addEventListener('pointerdown', function f(e) { if (!d.contains(e.target)) { fermerPopover(); document.removeEventListener('pointerdown', f); } }), 0);
@@ -875,9 +951,7 @@ async function modaleReglages() {
   const nomTouche = (c) => c.replace(/^Key|^Digit/, '');
   f.innerHTML = `<div class="modale verre"><h2>Réglages</h2>
     <div class="section"><h3>${art.icone('micro')} Vocal</h3>
-      <label class="champ"><span>Micro</span><select data-v="entree"><option value="">Par défaut</option>${entrees.map(d => `<option value="${h(d.deviceId)}" ${vr.entree === d.deviceId ? 'selected' : ''}>${h(d.label || 'Micro')}</option>`).join('')}</select></label>
-      ${sorties.length && 'setSinkId' in HTMLMediaElement.prototype ? `<label class="champ"><span>Sortie audio</span><select data-v="sortie"><option value="">Par défaut</option>${sorties.map(d => `<option value="${h(d.deviceId)}" ${vr.sortie === d.deviceId ? 'selected' : ''}>${h(d.label || 'Haut-parleurs')}</option>`).join('')}</select></label>` : ''}
-      <div class="champ"><span>Test du micro</span><div class="niveau"><i id="niveau"></i></div>${v?.actif ? '' : '<button class="btn mini clair" data-a="test" style="margin-top:6px;justify-self:start">Tester</button>'}</div>
+      <div class="champ"><span>Test du micro</span><div class="niveau"><i id="niveau"></i></div><button class="btn mini clair" data-a="test" style="margin-top:6px;justify-self:start">${art.icone('micro')} Tester (tu t'entends en retour)</button></div>
       <label class="champ"><span>Volume général</span><input type="range" min="0" max="1" step=".05" value="${vr.general}" data-v="general"></label>
       <label class="interrupteur"><span>Suppression du bruit</span><input type="checkbox" data-v="bruit" ${vr.bruit ? 'checked' : ''}></label>
       <label class="interrupteur"><span>Annulation de l'écho</span><input type="checkbox" data-v="echo" ${vr.echo ? 'checked' : ''}></label>
@@ -918,10 +992,20 @@ async function modaleReglages() {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (e.target === f || a === 'ok') { clearInterval(boucle); test?.stop(); f.remove(); return; }
     if (a === 'test') {
+      const bouton = e.target.closest('[data-a]');
+      if (test) { test.stop(); test = null; bouton.innerHTML = `${art.icone('micro')} Tester (tu t'entends en retour)`; return; }
       try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: vr.entree ? { exact: vr.entree } : undefined, noiseSuppression: vr.bruit, echoCancellation: vr.echo } });
-        const c = new AudioContext(), an = c.createAnalyser(); c.createMediaStreamSource(s).connect(an); const b = new Float32Array(512);
-        test = { niveau: 0, stop: () => { s.getTracks().forEach(t => t.stop()); c.close(); } };
+        const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: vr.entree ? { exact: vr.entree } : undefined, noiseSuppression: true, echoCancellation: true, autoGainControl: true } });
+        const c = new AudioContext(), an = c.createAnalyser(); const src = c.createMediaStreamSource(s); src.connect(an); const b = new Float32Array(512);
+        // Retour : tu entends ta propre voix (léger décalage pour éviter l'effet Larsen)
+        const retard = c.createDelay(1); retard.delayTime.value = 0.18; const g = c.createGain(); g.gain.value = 0.9;
+        src.connect(retard); retard.connect(g);
+        const sortie = c.createMediaStreamDestination(); g.connect(sortie);
+        const lecteur = new Audio(); lecteur.srcObject = sortie.stream;
+        if (vr.sortie && lecteur.setSinkId) await lecteur.setSinkId(vr.sortie).catch(() => {});
+        lecteur.play().catch(() => {});
+        test = { niveau: 0, stop: () => { lecteur.pause(); lecteur.srcObject = null; s.getTracks().forEach(t => t.stop()); c.close(); } };
+        bouton.innerHTML = `${art.icone('croix')} Arrêter le test`;
         const lire = () => { if (!test) return; an.getFloatTimeDomainData(b); let x = 0; for (const v of b) x += v * v; test.niveau = Math.min(1, Math.sqrt(x / b.length) * 6); requestAnimationFrame(lire); }; lire();
       } catch { toast("Autorise l'accès au micro pour le tester.", true); }
     }

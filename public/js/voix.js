@@ -30,11 +30,25 @@ export class Vocal {
 
   sauver() { garder('voix', this.r); }
 
+  // Choisit un vrai micro : on écarte les entrées qui captent le son de l'ordinateur (mixage stéréo, câbles virtuels…)
+  async entreeMicro() {
+    if (this.r.entree) return this.r.entree;
+    const boucle = /st[ée]r[ée]o ?mix|mixage st|what u hear|loopback|cable output|vb-audio|voicemeeter|wave out|monitor of|blackhole|soundflower/i;
+    try {
+      const liste = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+      const defaut = liste.find(d => d.deviceId === 'default') || liste[0];
+      if (defaut && boucle.test(defaut.label)) return liste.find(d => d.deviceId !== 'default' && d.deviceId !== 'communications' && !boucle.test(d.label))?.deviceId;
+    } catch {}
+    return undefined;
+  }
+
   async micro() {
     this.flux?.getTracks().forEach(t => t.stop());
+    const entree = await this.entreeMicro();
+    // Annulation d'écho, réduction de bruit et isolation de la voix toujours actives : seule la voix part, pas le son de l'ordi
     this.flux = await navigator.mediaDevices.getUserMedia({ audio: {
-      deviceId: this.r.entree ? { exact: this.r.entree } : undefined,
-      echoCancellation: this.r.echo, noiseSuppression: this.r.bruit, autoGainControl: true, channelCount: 1,
+      deviceId: entree ? { exact: entree } : undefined,
+      echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, voiceIsolation: true,
     } });
     this.piste = this.flux.getAudioTracks()[0];
     this.analyser();
@@ -43,7 +57,9 @@ export class Vocal {
   }
 
   async rejoindre() {
-    await this.micro(); // le micro d'abord : on n'annonce sa présence qu'une fois prêt
+    // le micro d'abord ; sans micro (refusé ou absent), on rejoint quand même pour écouter
+    try { await this.micro(); this.sansMicro = false; }
+    catch (e) { this.flux = null; this.piste = null; this.sansMicro = true; this.erreurMicro = e; }
     this.enCours = true; this.tampon = [];
     const r = await new Promise(res => this.socket.emit('voix:rejoindre', {}, res));
     this.enCours = false;
