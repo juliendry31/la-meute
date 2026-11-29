@@ -25,3 +25,9 @@
 | audio/gong.mp3, carte.mp3, pas.mp3 | Bell hit, Page turn, Footstep | Kenney | https://kenney.nl/assets/rpg-audio |
 
 Sons récupérés via les dépôts GitHub Asion001/mangarr-sounds et ShayDavidson/grimoire-sounds (licences vérifiées par leurs auteurs).
+
+## Voix du conteur
+Phrases du conteur générées avec ElevenLabs (modèle eleven_v4) :
+- voix homme : « French John – For Horror and True Crime Stories » (bibliothèque ElevenLabs)
+- voix femme : « Mess » (bibliothèque ElevenLabs)
+Fichiers : public/audio/narrateur/homme/ et public/audio/narrateur/femme/
