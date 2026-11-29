@@ -44,6 +44,8 @@ const E = {
   onglet: 'village', lus: {}, finFermee: false, selection: null, mode: 'jeu',
 };
 // Téléphone : son du jeu coupé par défaut (une seule fois), pour ne pas couper le live regardé en même temps
+// Téléphone : version allégée (pas de flou ni d'animations décoratives, feu dessiné au lieu du feu 3D)
+if (sons.TELEPHONE) document.documentElement.classList.add('leger');
 if (sons.TELEPHONE && !E.prefs.sonTelephone) { E.prefs.effets = 0; E.prefs.narrateur = 0; E.prefs.sonTelephone = 1; garder('prefs', E.prefs); }
 sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur, general: memo('voix', {}).general ?? 1, voixConteur: E.prefs.voixConteur || 'homme' });
 const sauverPrefs = () => { garder('prefs', E.prefs); sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur, voixConteur: E.prefs.voixConteur || 'homme' }); };
@@ -599,7 +601,7 @@ function montrerJeu() {
     if (enJeu() && E.vue.moi.statut === 'joueur' && E.vue.moi.vivant && !confirm('Quitter la partie en cours ? Tu seras éliminé.')) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   E.place?.detruire();
-  E.place = new Place($('#table'), { surSol: deplacerMoi, moi: () => E.vue?.moi?.id });
+  E.place = new Place($('#table'), { surSol: deplacerMoi, moi: () => E.vue?.moi?.id, leger: sons.TELEPHONE });
   construireCote();
   sons.ambianceFeu(true);
   boucleTemps();
@@ -842,6 +844,7 @@ const NOMS_CANAUX = { village: 'Village', loups: 'Meute', morts: 'Morts' };
 const ICONES_GENRE = { mort: 'crane', vote: 'vote', annonce: 'lune', info: 'feu', pret: 'ok' };
 // Ligne d'annonce dans le chat (arrivées, départs, morts, votes, étapes de la partie)
 function ligneSysteme(m) {
+  if (m.genre === 'arrivee') return `<div class="msg systeme arrivee"><span>${h(m.texte)}</span></div>`;
   const ico = m.genre === 'annonce' ? (['jour', 'debat', 'vote', 'verdict'].includes(m.cle) || m.cle?.startsWith('fin') ? 'soleil' : 'lune') : (ICONES_GENRE[m.genre] || 'feu');
   return `<div class="msg systeme ${m.genre || 'info'}">${art.icone(ico)}<span>${h(m.texte)}</span></div>`;
 }
@@ -860,7 +863,10 @@ function construireCote() {
     const r = await faire('chat', { texte: t }); if (r.ok) $('#msg').value = '';
   });
   $('#reactions').addEventListener('click', (e) => { const b = e.target.closest('[data-r]'); if (b) faire('reaction', { type: b.dataset.r }); });
-  $('#onglets').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; E.onglet = b.dataset.o; E.filLibre = false; majCote(); });
+  // pointerdown : réagit tout de suite au toucher, même si l'écran se met à jour pendant l'appui
+  const choisirOnglet = (e) => { const b = e.target.closest('button[data-o]'); if (!b || E.onglet === b.dataset.o) return; E.onglet = b.dataset.o; E.filLibre = false; E.ongletChoisi = Date.now(); majCote(); };
+  $('#onglets').addEventListener('pointerdown', choisirOnglet);
+  $('#onglets').addEventListener('click', choisirOnglet);
 }
 function majCote() {
   if (!$('#fil')) return;
@@ -871,7 +877,9 @@ function majCote() {
   if (!canaux.includes(E.onglet)) E.onglet = 'village';
   const dernier = (c) => msgs.filter(m => m.canal === c).at(-1)?.id || 0;
   E.lus[E.onglet] = dernier(E.onglet);
-  $('#onglets').innerHTML = canaux.map(c => `<button data-o="${c}" class="${E.onglet === c ? 'actif' : ''}">${NOMS_CANAUX[c]}${dernier(c) > (E.lus[c] || 0) ? '<i class="non-lu"></i>' : ''}</button>`).join('');
+  // Onglets redessinés seulement s'ils changent : sinon un toucher sur téléphone tombe entre deux mises à jour et se perd
+  const htmlOnglets = canaux.map(c => `<button type="button" data-o="${c}" class="${E.onglet === c ? 'actif' : ''}">${NOMS_CANAUX[c]}${dernier(c) > (E.lus[c] || 0) ? '<i class="non-lu"></i>' : ''}</button>`).join('');
+  if ($('#onglets')._html !== htmlOnglets) { $('#onglets').innerHTML = htmlOnglets; $('#onglets')._html = htmlOnglets; }
   const fil = $('#fil');
   // Le chat reste collé en bas, sauf si le joueur est remonté lire l'historique
   if (!fil._ecoute) { fil._ecoute = true; fil.addEventListener('scroll', () => { E.filLibre = fil.scrollHeight - fil.scrollTop - fil.clientHeight > 120; }); }
@@ -890,7 +898,7 @@ function majCote() {
   }
   if (enBas) fil.scrollTop = fil.scrollHeight;
   const canal = moi.canalEcriture;
-  if (canal && canal !== E.dernierCanal && canaux.includes(canal)) { E.dernierCanal = canal; if (E.onglet !== canal) { E.onglet = canal; E.filLibre = false; return majCote(); } }
+  if (canal && canal !== E.dernierCanal && canaux.includes(canal)) { E.dernierCanal = canal; if (E.onglet !== canal && !(Date.now() - (E.ongletChoisi || 0) < 4000)) { E.onglet = canal; E.filLibre = false; return majCote(); } }
   E.dernierCanal = canal;
   const input = $('#msg');
   input.disabled = !canal; input.placeholder = canal ? `Écrire ${{ village: 'au village', loups: 'à la meute', morts: 'aux morts' }[canal]}…` : (moi.statut === 'spectateur' ? 'Les spectateurs ne peuvent pas écrire' : 'Silence, la nuit est tombée');

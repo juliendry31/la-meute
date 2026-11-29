@@ -33,8 +33,8 @@ export function borner(x, z) {
 }
 
 export class Place {
-  constructor(table, { surSol = null, moi = null } = {}) {
-    this.table = table; this.surSol = surSol; this.moi = moi;
+  constructor(table, { surSol = null, moi = null, leger = false } = {}) {
+    this.table = table; this.surSol = surSol; this.moi = moi; this.leger = leger;
     this.touches = new Set();
     this.etats = new Map(); this.n = 0; this.salon = false;
     this.nuit = 0; this.nuitCible = 0; this.L = null; this.sale = true;
@@ -74,7 +74,7 @@ export class Place {
   }
 
   async chargerFeu() {
-    if (!webglDispo()) return;
+    if (this.leger || !webglDispo()) return; // téléphone : le feu dessiné suffit, bien plus léger
     try {
       const { Feu3D } = await import('./feu3d.js');
       if (this.detruit) return;
