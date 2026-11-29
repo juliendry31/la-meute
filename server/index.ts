@@ -220,7 +220,7 @@ const bus = (pRef: { p?: Partie }) => ({
   animation: (type: string, data?: Record<string, unknown>) => { if (!pRef.p) return; io.to('p:' + pRef.p.code).to('obs:' + pRef.p.code).emit('animation', { type, ...data }); },
   fin: (p: Partie) => {
     db.enregistrerPartie(p.code, p.vainqueur!, p.joueurs.map(j => ({
-        utilisateur_id: j.id, role: j.role!, camp: ROLES[j.role!].camp, gagne: ROLES[j.role!].camp === p.vainqueur, survivant: j.vivant,
+        utilisateur_id: j.id, role: j.role!, camp: ROLES[j.role!].camp, gagne: p.gagne(j), survivant: j.vivant,
       }))).catch(e => console.error('[stats]', e));
   },
 });
