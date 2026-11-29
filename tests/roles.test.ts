@@ -209,3 +209,22 @@ test('joueur de flûte : envoûte deux joueurs par nuit et gagne seul', () => {
     assert.equal(p.gagne(p.joueur('j3')!), false);
   } finally { mock.timers.reset(); }
 });
+
+test("ancien : survit à la première attaque ; tué par le vote, les villageois perdent leurs pouvoirs", () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['ancien', 'loup', 'voyante', 'chasseur', 'villageois', 'villageois', 'villageois']);
+    p.agir('j2', 'voir', 'j1'); finirEtape();
+    p.agir('j1', 'mordre', 'j0'); finirEtape();
+    assert.equal(p.joueur('j0')!.vivant, true, "l'Ancien survit à la première attaque");
+    tick(DUREES_FIXES.aube); tick(20);
+    for (const v of ['j0', 'j1', 'j2', 'j3', 'j4', 'j5', 'j6']) p.agir(v, 'voter', v === 'j0' ? 'j4' : 'j0');
+    tick(3); tick(DUREES_FIXES.verdict);
+    assert.equal(p.joueur('j0')!.vivant, false);
+    assert.equal(p.pouvoirsPerdus, true);
+    assert.equal(p.etape, 'loups', 'la voyante ne se réveille plus');
+    p.agir('j1', 'mordre', 'j3'); finirEtape();
+    tick(DUREES_FIXES.aube);
+    assert.notEqual(p.phase, 'chasseur', 'le chasseur ne tire plus');
+  } finally { mock.timers.reset(); }
+});
