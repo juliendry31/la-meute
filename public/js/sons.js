@@ -71,12 +71,16 @@ async function piste(nom) {
   const s = c.createBufferSource(), g = c.createGain();
   s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(maitre);
   s.start(0, Math.random() * buf.duration);
-  return (pistes[nom] = { s, g });
+  return (pistes[nom] = { s, g, neuve: true });
 }
 async function fondu(nom, cible) {
   const p = await piste(nom); if (!p) return;
   const c = ac(), t = c.currentTime;
-  p.g.gain.cancelScheduledValues(t); p.g.gain.setValueAtTime(p.g.gain.value, t);
+  p.g.gain.cancelScheduledValues(t);
+  // Première fois (arrivée dans une partie, page actualisée) : le son démarre tout de suite au bon niveau.
+  // Ensuite seulement, fondu doux entre le jour et la nuit.
+  if (p.neuve) { p.neuve = false; p.g.gain.setValueAtTime(cible, t); return; }
+  p.g.gain.setValueAtTime(p.g.gain.value, t);
   p.g.gain.linearRampToValueAtTime(cible, t + 2.5);
 }
 export function ambiance(mode) {
