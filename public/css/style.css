@@ -995,3 +995,16 @@ body.nuit #fond { background: linear-gradient(180deg, #060d18 40%, #10151c 70%, 
 
 /* Joueur dans le salon : la place commence à droite du résumé de la partie (personne caché derrière) */
 @media (min-width: 821px) { .jeu.avec-resume .table { left: 350px; } }
+
+/* Téléphone : le résumé de la partie ne recouvre pas la barre du bas (les joueurs prêts restent visibles dans le bandeau du haut),
+   et la consigne passe sous le bandeau du rôle qui se réveille */
+@media (max-width: 820px) {
+  .resume-zone { display: none; }
+  .jeu:has(#sous-titre.visible:not(.sortie)) .consigne { top: 176px; }
+}
+
+/* Écrans moyens (tablette, petit portable) : la place laisse de la place à la barre du bas, le bouton prêt rejoint cette barre */
+@media (min-width: 821px) and (max-width: 1200px) {
+  .jeu .table { right: calc(min(310px, 28vw) + 22px); bottom: 104px; }
+  .jeu .bouton-pret { position: static; transform: none; padding: 10px 18px; font-size: 15px; }
+}
