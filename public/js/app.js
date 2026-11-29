@@ -816,7 +816,7 @@ function majConsigne() {
   else if (a?.type === 'charmer') html = `<div><div class="texte">${a.choixMultiples?.length ? `Tu as choisi ${h(nom(a.choixMultiples[0]))}, choisis le second` : 'Choisis deux joueurs à envoûter'}</div><div class="detail">Tu gagnes quand tous les survivants sont envoûtés.</div></div>`;
   else if (a?.type === 'voler') html = `<div><div class="texte">Vole la carte d'un joueur : tu prendras son rôle</div><div class="detail">Il deviendra simple villageois. Tu peux aussi garder ta carte.</div></div><button class="btn mini clair" data-a="passer">Garder ma carte</button>`;
   else if (a?.type === 'marquer') html = `<div><div class="texte">Désigne un suspect : il aura 2 voix contre lui demain</div></div><button class="btn mini clair" data-a="passer">Personne</button>`;
-  else if (p.phase === 'nuit' && p.etape === 'loups' && moi.role === 'petitefille' && moi.vivant) html = `<div class="texte">${art.icone('petitefille')} Tu espionnes la meute : leur chat s'affiche dans l'onglet Meute</div>`;
+  else if (p.phase === 'nuit' && p.etape === 'loups' && moi.role === 'petitefille' && moi.vivant && !p.pouvoirsPerdus) html = `<div class="texte">${art.icone('petitefille')} Tu espionnes la meute : leur chat s'affiche dans l'onglet Meute</div>`;
   else if (a?.type === 'sorciere') {
     html = `<div><div class="texte">${a.victime ? `Les loups ont attaqué ${h(nom(a.victime))}` : "Personne n'a été attaqué cette nuit"}</div>
       <div class="detail">${E.selection === 'poison' ? 'Clique sur le joueur à empoisonner.' : 'Que fais-tu de tes potions ?'}</div></div>
@@ -973,8 +973,8 @@ function brancherInfobulleRoles() {
     if (el === cible) return; cible = el;
     if (!el) { b.hidden = true; return; }
     const x = el.dataset.roleInfo, d = E.roles?.[x]; if (!d) { b.hidden = true; return; }
-    b.innerHTML = `<div class="tete-info"><span class="ico-role role-${x}">${art.sigil(x)}</span><div><b>${h(d.nom)}</b><small class="camp-${d.camp}">${d.camp === 'loups' ? 'Camp des loups' : d.camp === 'solo' ? 'Joue seul' : 'Camp du village'}</small></div></div>
-      <p>${h(d.pouvoir)}</p><p class="victoire">${h(d.victoire)}</p>`;
+    b.innerHTML = `<div class="tete-info"><span class="carte-info">${art.carteRole(x, '', null, true)}</span><div><b>${h(d.nom)}</b><small class="camp-${d.camp}">${d.camp === 'loups' ? 'Camp des loups' : d.camp === 'solo' ? 'Joue seul' : 'Camp du village'}</small></div></div>
+      <p>${h(d.pouvoir)}</p>${d.victoire && d.victoire !== 'Gagne avec le village.' ? `<p class="victoire">${h(d.victoire)}</p>` : ''}`;
     b.hidden = false; placer(el);
   });
   addEventListener('scroll', () => { if (cible) placer(cible); }, true);
@@ -1006,7 +1006,7 @@ function majRassemblement() {
   if (!hote) {
     el.className = 'resume-zone';
     const puces = [...roles.filter(x => r.composition[x]).map(x => [x, r.composition[x]]), ['villageois', nbVillageois]]
-      .filter(([, n]) => n > 0).map(([x, n]) => `<span class="puce-role" data-role-info="${x}"><span class="ico-role role-${x}">${art.sigil(x)}</span><span class="n">${h(E.roles[x].nom)}</span><b>×${n}</b></span>`).join('');
+      .filter(([, n]) => n > 0).map(([x, n]) => `<span class="puce-role" data-role-info="${x}"><span class="mini-carte">${art.carteRole(x, '', null, true)}</span><span class="n">${h(E.roles[x].nom)}</span><b>×${n}</b></span>`).join('');
     const total = p.joueurs.length;
     el.innerHTML = `<div class="resume-partie verre">
       <div class="resume-tete"><span class="titre">${h(p.reglages.nom || 'Partie')}</span><span class="code-partie">${code}</span></div>
@@ -1028,7 +1028,7 @@ function majRassemblement() {
     + `<input class="saisie-duree" data-v="${nom}" type="text" inputmode="numeric" value="${val}" aria-label="${nom}"><i>${unite}</i>`
     + `<button type="button" data-d="1" aria-label="Plus">+</button></span>`;
   const tuile = (x, n, fixe = false) => `<div class="tuile-role ${n ? 'active' : ''}" data-role-info="${x}">
-      <span class="ico-role role-${x}">${art.sigil(x)}</span><span class="nom-role">${h(E.roles[x].nom)}</span>
+      <span class="mini-carte">${art.carteRole(x, '', null, true)}</span><span class="nom-role">${h(E.roles[x].nom)}</span>
       ${fixe ? `<b class="compte-role">${n}</b>` : `<span class="mini-stepper" data-c="${x}"><button type="button" data-d="-1">−</button><b>${n}</b><button type="button" data-d="1">+</button></span>`}</div>`;
 
   const pageRoles = `
