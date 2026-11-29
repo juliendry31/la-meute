@@ -152,7 +152,7 @@ export class Partie {
     const s = this.statut(m.id);
     if (s !== 'aucun') {
       const j = this.joueur(m.id);
-      if (j) { this.annulerDepart(m.id); if (!j.connecte) this.systeme(`${m.nom} est revenu`); j.connecte = true; j.nom = m.nom; j.avatar = m.avatar; j.apparence = m.apparence ?? null; j.fournisseur = m.fournisseur; j.niveau = m.niveau; }
+      if (j) { this.annulerDepart(m.id); if (!j.connecte) this.systeme(`${m.nom} est revenu`, 'arrivee'); j.connecte = true; j.nom = m.nom; j.avatar = m.avatar; j.apparence = m.apparence ?? null; j.fournisseur = m.fournisseur; j.niveau = m.niveau; }
       return s;
     }
     if (this.reglages.motDePasse && motDePasse !== this.reglages.motDePasse) refuser('MOT_DE_PASSE');
@@ -170,7 +170,7 @@ export class Partie {
     }
     this.joueurs.push(this.nouveauJoueur(m));
     this.ajusterCompo();
-    this.systeme(`${m.nom} a rejoint la partie`);
+    this.systeme(`${m.nom} a rejoint la partie`, 'arrivee');
     this.bus.animation('arrivee', { id: m.id });
     this.bus.changement();
     return 'joueur';
@@ -193,14 +193,14 @@ export class Partie {
     if (this.phase === 'lobby' || this.phase === 'fin') {
       this.joueurs = this.joueurs.filter(x => x.id !== id);
       this.prets.delete(id);
-      this.systeme(`${j.nom} a quitté la partie`);
+      this.systeme(`${j.nom} a quitté la partie`, 'arrivee');
       this.bus.animation('depart', { id });
       this.promouvoirFile();
       this.ajusterCompo();
     } else {
       // En pleine partie : le joueur qui part est éliminé (son rôle est révélé).
       j.connecte = false;
-      this.systeme(`${j.nom} a quitté la partie`);
+      this.systeme(`${j.nom} a quitté la partie`, 'arrivee');
       if (j.vivant) {
         this.tuer([id], 'abandon');
         this.verifierEtapeTerminee();
@@ -254,7 +254,7 @@ export class Partie {
       if (i < 0) break;
       const [a] = this.attente.splice(i, 1);
       this.joueurs.push(this.nouveauJoueur(a));
-      this.systeme(`${a.nom} a rejoint la partie`);
+      this.systeme(`${a.nom} a rejoint la partie`, 'arrivee');
       this.bus.animation('arrivee', { id: a.id });
     }
   }
@@ -268,7 +268,7 @@ export class Partie {
     const [a] = this.attente.splice(i, 1);
     this.joueurs.push(this.nouveauJoueur(a));
     this.ajusterCompo();
-    this.systeme(`${a.nom} a rejoint la partie`);
+    this.systeme(`${a.nom} a rejoint la partie`, 'arrivee');
     this.bus.animation('arrivee', { id });
     this.bus.changement();
   }
@@ -285,7 +285,7 @@ export class Partie {
     for (const a of tires) {
       this.attente = this.attente.filter(x => x.id !== a.id);
       this.joueurs.push(this.nouveauJoueur(a));
-      this.systeme(`${a.nom} a rejoint la partie`);
+      this.systeme(`${a.nom} a rejoint la partie`, 'arrivee');
       this.bus.animation('arrivee', { id: a.id });
     }
     this.ajusterCompo();
