@@ -29,7 +29,7 @@ Vérifie que le fichier `render.yaml` apparaît bien à la racine du dépôt.
 2. **New** > **Blueprint**, autorise Render à voir ton dépôt `la-meute`, sélectionne-le.
 3. Render lit `render.yaml` et te demande les variables :
    - `DATABASE_URL` : colle l'adresse Neon de l'étape 2 ;
-   - les autres (Discord, TURN) : laisse vide pour l'instant.
+   - les autres (Discord, Google, TURN) : laisse vide pour l'instant.
 4. **Apply** / **Deploy**. Le premier déploiement prend quelques minutes.
 5. Quand c'est vert (**Live**), l'adresse du jeu s'affiche en haut : `https://la-meute-xxxx.onrender.com`. C'est ton lien à partager.
 
@@ -42,7 +42,23 @@ Vérifie que le fichier `render.yaml` apparaît bien à la racine du dépôt.
 3. Toujours dans OAuth2 > **Redirects** > **Add Redirect** : `https://la-meute-xxxx.onrender.com/auth/discord/retour` (avec ta vraie adresse), puis **Save Changes**.
 4. Sur Render : ton service > **Environment** > remplis `DISCORD_CLIENT_ID` et `DISCORD_CLIENT_SECRET` > **Save**. Render redémarre le jeu tout seul.
 
-## 5. Mettre à jour le jeu plus tard
+Le jeu prend le nom Discord du joueur (pas sa photo : chacun garde son personnage dessiné), affiche un petit logo Discord à côté de son pseudo et son identifiant `@nom` sur son profil.
+
+## 5. Google (facultatif, une seule fois)
+
+Permet de « Continuer avec Google ». Sans ces deux variables, le bouton n'apparaît pas (les comptes e-mail et invité marchent quand même).
+
+1. https://console.cloud.google.com : crée un projet (nom `la-meute`).
+2. **API et services** > **Écran de consentement OAuth** : type **Externe**, nom de l'application `La Meute`, ton adresse e-mail en contact, puis **Enregistrer**. Pas besoin d'ajouter de portée : le jeu ne demande que le nom et l'adresse e-mail. Publie l'application (**Publier l'application**) pour que tout le monde puisse se connecter.
+3. **API et services** > **Identifiants** > **Créer des identifiants** > **ID client OAuth** :
+   - type d'application : **Application Web** ;
+   - **URI de redirection autorisés** > **Ajouter un URI** : `https://la-meute-xxxx.onrender.com/auth/google/retour` (avec ta vraie adresse) ;
+   - **Créer**. Copie l'**ID client** et le **Code secret du client**.
+4. Sur Render : ton service > **Environment** > remplis `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` > **Save**.
+
+Le joueur garde son personnage dessiné : seul son prénom Google sert de pseudo (filtré, et modifiable ensuite).
+
+## 6. Mettre à jour le jeu plus tard
 
 Quand je te donne une nouvelle version : dans ton dépôt GitHub, **Add file** > **Upload files**, glisse le contenu du nouveau dossier, **Commit changes**. Render redéploie automatiquement en quelques minutes.
 
