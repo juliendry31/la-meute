@@ -631,7 +631,7 @@ function hudHTML(p, cache) {
   if (p.phase === 'nuit') { titre = `Nuit ${p.tour}`; sous = cache ? 'Le village dort' : (ETAPES[p.etape] || 'Le village dort'); }
   if (p.phase === 'debat' || p.phase === 'vote') titre = `Jour ${p.tour}`;
   if (p.phase === 'fin') sous = p.vainqueur === 'loups' ? 'La meute a gagné' : 'Le village a gagné';
-  if (p.phase === 'lobby') sous = `${p.joueurs.length}${p.reglages?.maxJoueurs ? '/' + p.reglages.maxJoueurs : ''} joueurs autour du feu`;
+  if (p.phase === 'lobby') { const pr = p.joueurs.filter(j => j.pret).length; sous = `${p.joueurs.length}${p.reglages?.maxJoueurs ? '/' + p.reglages.maxJoueurs : ''} joueurs autour du feu · ${pr} prêt${pr > 1 ? 's' : ''}`; }
   const mode = p.phase === 'nuit' ? 'nuit' : ['vote', 'verdict', 'chasseur'].includes(p.phase) ? 'vote' : 'jour';
   const ico = mode === 'nuit' ? 'lune' : mode === 'vote' ? 'vote' : p.phase === 'lobby' ? 'feu' : p.phase === 'fin' ? 'trophee2' : 'soleil';
   return `<div class="hud-phase verre ${mode}"><div class="icone-phase">${art.icone(ico)}</div>
@@ -640,7 +640,7 @@ function hudHTML(p, cache) {
 }
 function majEnseigne() {
   const p = E.vue.partie;
-  const cle = [p.phase, p.etape, p.tour, masque(), p.joueurs.length, !!p.finPhase].join('|');
+  const cle = [p.phase, p.etape, p.tour, masque(), p.joueurs.length, p.joueurs.filter(j => j.pret).length, !!p.finPhase].join('|');
   if (E.hudCle === cle) return;
   E.hudCle = cle;
   $('#enseigne').innerHTML = hudHTML(p, masque());
@@ -946,8 +946,32 @@ async function rejoindreVocal() {
   majBasGauche();
 }
 
+// ----- Infobulle des rôles : au survol d'un rôle, son nom, son camp et à quoi il sert -----
+function brancherInfobulleRoles() {
+  if (window.__infobulleRoles) return; window.__infobulleRoles = true;
+  const b = document.createElement('div'); b.className = 'infobulle-role verre'; b.hidden = true; document.body.append(b);
+  let cible = null;
+  const placer = (el) => {
+    const r = el.getBoundingClientRect(), w = b.offsetWidth, hb = b.offsetHeight;
+    let x = r.left + r.width / 2 - w / 2, y = r.top - hb - 10;
+    if (y < 8) y = r.bottom + 10;
+    b.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + 'px'; b.style.top = y + 'px';
+  };
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest?.('[data-role-info]');
+    if (el === cible) return; cible = el;
+    if (!el) { b.hidden = true; return; }
+    const x = el.dataset.roleInfo, d = E.roles?.[x]; if (!d) { b.hidden = true; return; }
+    b.innerHTML = `<div class="tete-info"><span class="ico-role role-${x}">${art.sigil(x)}</span><div><b>${h(d.nom)}</b><small class="camp-${d.camp}">${d.camp === 'loups' ? 'Camp des loups' : 'Camp du village'}</small></div></div>
+      <p>${h(d.pouvoir)}</p><p class="victoire">${h(d.victoire)}</p>`;
+    b.hidden = false; placer(el);
+  });
+  addEventListener('scroll', () => { if (cible) placer(cible); }, true);
+}
+
 // ----- Panneau du rassemblement (avant la partie) -----
 function majRassemblement() {
+  brancherInfobulleRoles();
   const el = $('#rassemblement'); if (!el) return;
   const { partie: p, moi } = E.vue;
   if (p.phase !== 'lobby') { el.innerHTML = ''; el.className = ''; return; }
@@ -969,12 +993,15 @@ function majRassemblement() {
   if (!hote) {
     el.className = 'resume-zone';
     const puces = [...roles.filter(x => r.composition[x]).map(x => [x, r.composition[x]]), ['villageois', nbVillageois]]
-      .filter(([, n]) => n > 0).map(([x, n]) => `<span class="puce-role" title="${h(E.roles[x].nom)}">${art.sigil(x)}<b>${n}</b></span>`).join('');
+      .filter(([, n]) => n > 0).map(([x, n]) => `<span class="puce-role" data-role-info="${x}"><span class="ico-role role-${x}">${art.sigil(x)}</span><span class="n">${h(E.roles[x].nom)}</span><b>×${n}</b></span>`).join('');
+    const total = p.joueurs.length;
     el.innerHTML = `<div class="resume-partie verre">
       <div class="resume-tete"><span class="titre">${h(p.reglages.nom || 'Partie')}</span><span class="code-partie">${code}</span></div>
-      <div class="puces-roles">${puces}</div>
-      <div class="resume-regles"><span>${art.icone('soleil')} Débat <b>${r.dureeDebat} s</b></span><span>${art.icone('vote')} Vote <b>${r.dureeVote} s</b></span><span>${art.icone('lune')} Nuit <b>${r.dureeEtapeNuit} s</b></span></div>
-      <div class="resume-pied">${r.vocal ? `<span>${art.icone('micro')} Vocal</span>` : ''}${r.mortsVoientRoles ? `<span>${art.icone('crane')} Les morts voient les rôles</span>` : ''}<span class="droite">${prets}/${p.joueurs.length} prêts</span></div>
+      <div class="resume-prets"><div class="ligne"><span>${art.icone('ok')} Joueurs prêts</span><b>${prets} / ${total}</b></div>
+        <div class="jauge-prets"><i style="width:${total ? Math.round(prets / total * 100) : 0}%"></i></div></div>
+      <div class="resume-bloc"><small>Rôles en jeu</small><div class="puces-roles">${puces}</div></div>
+      <div class="resume-bloc"><small>Durées</small><div class="resume-regles"><span>${art.icone('soleil')} Débat <b>${r.dureeDebat} s</b></span><span>${art.icone('vote')} Vote <b>${r.dureeVote} s</b></span><span>${art.icone('lune')} Nuit <b>${r.dureeEtapeNuit} s</b></span></div></div>
+      ${r.vocal || r.mortsVoientRoles ? `<div class="resume-pied">${r.vocal ? `<span>${art.icone('micro')} Vocal</span>` : ''}${r.mortsVoientRoles ? `<span>${art.icone('crane')} Les morts voient les rôles</span>` : ''}</div>` : ''}
     </div>`;
     return;
   }
@@ -987,7 +1014,7 @@ function majRassemblement() {
   const stepper = (nom, val, unite = '') => `<span class="stepper" data-c="${nom}"><button type="button" data-d="-1" aria-label="Moins">−</button>`
     + `<input class="saisie-duree" data-v="${nom}" type="text" inputmode="numeric" value="${val}" aria-label="${nom}"><i>${unite}</i>`
     + `<button type="button" data-d="1" aria-label="Plus">+</button></span>`;
-  const tuile = (x, n, fixe = false) => `<div class="tuile-role ${n ? 'active' : ''}">
+  const tuile = (x, n, fixe = false) => `<div class="tuile-role ${n ? 'active' : ''}" data-role-info="${x}">
       <span class="ico-role role-${x}">${art.sigil(x)}</span><span class="nom-role">${h(E.roles[x].nom)}</span>
       ${fixe ? `<b class="compte-role">${n}</b>` : `<span class="mini-stepper" data-c="${x}"><button type="button" data-d="-1">−</button><b>${n}</b><button type="button" data-d="1">+</button></span>`}</div>`;
 
