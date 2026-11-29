@@ -7,7 +7,8 @@ export type Phase = 'lobby' | 'distribution' | 'nuit' | 'aube' | 'chasseur' | 'd
 export type Canal = 'village' | 'loups' | 'morts';
 export type Statut = 'joueur' | 'attente' | 'spectateur' | 'aucun';
 
-export interface Membre { id: string; nom: string; avatar: string | null; invite: boolean }
+export type Apparence = Record<string, string>; // garde-robe (public/js/garderobe.js), déjà validée
+export interface Membre { id: string; nom: string; avatar: string | null; invite: boolean; apparence?: Apparence | null }
 export interface Joueur extends Membre { role?: RoleId; vivant: boolean; connecte: boolean; muet: boolean }
 interface EnAttente extends Membre { type: 'demande' | 'file'; depuis: number }
 interface Message { id: number; canal: Canal; auteur: string; nom: string; texte: string; t: number; systeme?: boolean; genre?: string; cle?: string }
@@ -116,7 +117,7 @@ export class Partie {
   // ---------- Membres, invitations, admission ----------
 
   private nouveauJoueur(m: Membre): Joueur {
-    return { id: m.id, nom: m.nom, avatar: m.avatar, invite: m.invite, vivant: true, connecte: true, muet: false };
+    return { id: m.id, nom: m.nom, avatar: m.avatar, invite: m.invite, apparence: m.apparence ?? null, vivant: true, connecte: true, muet: false };
   }
   joueur(id: string) { return this.joueurs.find(j => j.id === id); }
   statut(id: string): Statut {
@@ -133,7 +134,7 @@ export class Partie {
     const s = this.statut(m.id);
     if (s !== 'aucun') {
       const j = this.joueur(m.id);
-      if (j) { this.annulerDepart(m.id); if (!j.connecte) this.systeme(`${m.nom} est revenu`); j.connecte = true; j.nom = m.nom; j.avatar = m.avatar; }
+      if (j) { this.annulerDepart(m.id); if (!j.connecte) this.systeme(`${m.nom} est revenu`); j.connecte = true; j.nom = m.nom; j.avatar = m.avatar; j.apparence = m.apparence ?? null; }
       return s;
     }
     if (this.reglages.motDePasse && motDePasse !== this.reglages.motDePasse) refuser('MOT_DE_PASSE');
@@ -155,6 +156,14 @@ export class Partie {
     this.bus.animation('arrivee', { id: m.id });
     this.bus.changement();
     return 'joueur';
+  }
+
+  // Garde-robe : le joueur a changé d'apparence, on la met à jour partout où il figure.
+  majApparence(id: string, apparence: Apparence | null) {
+    let vu = false;
+    for (const m of [this.joueur(id), this.attente.find(a => a.id === id), this.spectateurs.get(id)]) if (m) { m.apparence = apparence; vu = true; }
+    if (vu) this.bus.changement();
+    return vu;
   }
 
   quitter(id: string) {
@@ -359,7 +368,7 @@ export class Partie {
     for (const s of this.spectateurs.values()) this.attente.push({ ...s, type: 'file', depuis: Date.now() });
     this.spectateurs.clear();
     // Les nouveaux d'abord, les joueurs sortants en fin de file.
-    for (const j of sortants) this.attente.push({ id: j.id, nom: j.nom, avatar: j.avatar, invite: j.invite, type: 'file', depuis: Date.now() });
+    for (const j of sortants) this.attente.push({ id: j.id, nom: j.nom, avatar: j.avatar, invite: j.invite, apparence: j.apparence, type: 'file', depuis: Date.now() });
     this.joueurs = this.joueurs.filter(j => j.id === this.hoteId);
     this.ajusterCompo();
     this.bus.changement();
@@ -846,12 +855,12 @@ export class Partie {
         lien: estHote ? this.lien : undefined, lienActif: this.lienActif, cleObs: estHote ? this.cleObs : undefined,
         potions: moi?.role === 'sorciere' || this.phase === 'fin' ? this.potions : undefined,
         joueurs: this.joueurs.map(j => ({
-          id: j.id, nom: j.nom, avatar: j.avatar, invite: j.invite, vivant: j.vivant, connecte: j.connecte, muet: j.muet, pret: this.phase === 'lobby' && this.prets.has(j.id),
+          id: j.id, nom: j.nom, avatar: j.avatar, apparence: j.apparence ?? null, invite: j.invite, vivant: j.vivant, connecte: j.connecte, muet: j.muet, pret: this.phase === 'lobby' && this.prets.has(j.id),
           role: this.roleVisible(moi, j),
           vote: voteVisible ? this.votes.get(j.id) || null : null,
           choixLoup: loupsVoient && j.role === 'loup' ? this.votesLoups.get(j.id) || null : null,
         })),
-        attente: estHote ? this.attente.map(a => ({ id: a.id, nom: a.nom, avatar: a.avatar, type: a.type })) : undefined,
+        attente: estHote ? this.attente.map(a => ({ id: a.id, nom: a.nom, avatar: a.avatar, apparence: a.apparence ?? null, type: a.type })) : undefined,
         nbAttente: this.attente.length,
         nbSpectateurs: this.spectateurs.size,
         bannis: estHote ? [...this.bannis] : undefined,
@@ -875,7 +884,7 @@ export class Partie {
       code: this.code, nom: this.reglages.nom, phase: this.phase, etape: this.etape, finPhase: this.finPhase, maintenant: Date.now(),
       tour: this.tour, vainqueur: this.vainqueur, hoteId: this.hoteId,
       joueurs: this.joueurs.map(j => ({
-        id: j.id, nom: j.nom, avatar: j.avatar, invite: j.invite, vivant: j.vivant, connecte: j.connecte,
+        id: j.id, nom: j.nom, avatar: j.avatar, apparence: j.apparence ?? null, invite: j.invite, vivant: j.vivant, connecte: j.connecte,
         role: this.phase === 'fin' || !j.vivant || this.idiotsReveles.has(j.id) ? j.role : undefined,
         vote: voteVisible ? this.votes.get(j.id) || null : null,
       })),
@@ -891,7 +900,7 @@ export class Partie {
     return {
       code: this.code, nom: this.reglages.nom, joueurs: this.joueurs.length, max: this.reglages.maxJoueurs,
       phase: this.phase, vocal: this.reglages.vocal, protegee: !!this.reglages.motDePasse, streamer: this.reglages.modeStreamer,
-      hote: this.joueur(this.hoteId)?.nom ?? '', avatarHote: this.joueur(this.hoteId)?.avatar ?? null,
+      hote: this.joueur(this.hoteId)?.nom ?? '', avatarHote: this.joueur(this.hoteId)?.avatar ?? null, apparenceHote: this.joueur(this.hoteId)?.apparence ?? null,
       admission: this.reglages.admission, nbAttente: this.attente.length,
     };
   }
