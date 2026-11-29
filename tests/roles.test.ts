@@ -1,0 +1,138 @@
+import { test, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { Partie, DUREES_FIXES, Bus } from '../server/engine/game.ts';
+
+const busVide = (): Bus => ({ changement() {}, animation() {}, annonce() {}, fin() {} });
+const membre = (i: number) => ({ id: 'j' + i, nom: 'Joueur ' + i, avatar: null, invite: true });
+const tick = (s: number) => mock.timers.tick(s * 1000);
+
+// Partie à composition imposée, rôles attribués dans l'ordre demandé (j0, j1…)
+function partie(roles: string[], reglages = {}) {
+  const p = new Partie(membre(0), { dureeEtapeNuit: 10, dureeDebat: 20, dureeVote: 20, ...reglages }, busVide());
+  for (let i = 1; i < roles.length; i++) p.entrer(membre(i));
+  const compo: Record<string, number> = {};
+  for (const r of roles) if (r !== 'villageois') compo[r] = (compo[r] || 0) + 1;
+  p.reglages.compoAuto = false; p.reglages.composition = compo as never;
+  p.lancer('j0');
+  const tri = (a: { id: string }) => +a.id.slice(1);
+  p.joueurs.sort((a, b) => tri(a) - tri(b));
+  p.joueurs.forEach((j, i) => { j.role = roles[i] as never; });
+  tick(DUREES_FIXES.distribution);
+  return p;
+}
+const finirEtape = () => tick(1.3);
+
+test('salvateur : protège la victime des loups, pas deux fois de suite la même personne', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['salvateur', 'loup', 'villageois', 'villageois', 'villageois', 'villageois']);
+    assert.equal(p.etape, 'salvateur');
+    assert.equal(p.vue('j0').partie.action?.type, 'proteger');
+    p.agir('j0', 'proteger', 'j2'); finirEtape();
+    assert.equal(p.etape, 'loups');
+    p.agir('j1', 'mordre', 'j2'); finirEtape();
+    assert.equal(p.phase, 'aube');
+    assert.equal(p.joueur('j2')!.vivant, true, 'le protégé doit survivre');
+    // nuit suivante : impossible de reprotéger j2
+    tick(DUREES_FIXES.aube); tick(20); tick(20); tick(DUREES_FIXES.verdict);
+    assert.equal(p.etape, 'salvateur');
+    assert.equal(p.vue('j0').partie.action!.cibles.includes('j2'), false);
+    assert.throws(() => p.agir('j0', 'proteger', 'j2'), /deux nuits/);
+  } finally { mock.timers.reset(); }
+});
+
+test('cupidon : les amoureux se connaissent et meurent ensemble', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['cupidon', 'loup', 'voyante', 'villageois', 'villageois', 'villageois']);
+    assert.equal(p.etape, 'cupidon');
+    p.agir('j0', 'unir', 'j2'); p.agir('j0', 'unir', 'j3');
+    assert.deepEqual(p.amoureux, ['j2', 'j3']);
+    assert.equal(p.vue('j2').partie.joueurs.find(j => j.id === 'j3')!.role, 'villageois');
+    assert.equal(p.vue('j4').partie.amoureux, undefined, 'un autre joueur ne doit pas connaître le couple');
+    assert.match(p.vue('j3').partie.secrets[0].texte, /Voyante/);
+    finirEtape(); assert.equal(p.etape, 'voyante');
+    p.agir('j2', 'voir', 'j1'); finirEtape();
+    p.agir('j1', 'mordre', 'j2'); finirEtape();
+    assert.equal(p.joueur('j2')!.vivant, false);
+    assert.equal(p.joueur('j3')!.vivant, false, "l'amoureux meurt de chagrin");
+    // la deuxième nuit, Cupidon ne se réveille plus
+    tick(DUREES_FIXES.aube); tick(20); tick(20); tick(DUREES_FIXES.verdict);
+    assert.notEqual(p.etape, 'cupidon');
+  } finally { mock.timers.reset(); }
+});
+
+test('cupidon : un couple loup + villageois gagne s\'il reste seul', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['cupidon', 'loup', 'villageois', 'villageois', 'villageois']);
+    p.agir('j0', 'unir', 'j1'); p.agir('j0', 'unir', 'j2');
+    for (const id of ['j0', 'j3', 'j4']) p.joueur(id)!.vivant = false;
+    assert.equal(p.victoire(), 'amoureux');
+  } finally { mock.timers.reset(); }
+});
+
+test('petite fille : lit le chat des loups sans savoir qui écrit', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['petitefille', 'loup', 'villageois', 'villageois', 'villageois']);
+    assert.equal(p.etape, 'loups');
+    p.ecrire('j1', 'On mange le joueur 3 ?');
+    const msgs = p.vue('j0').partie.messages.filter(m => m.canal === 'loups');
+    assert.equal(msgs.length, 1);
+    assert.equal(msgs[0].nom, 'Un loup'); assert.equal(msgs[0].auteur, '');
+    assert.equal(JSON.stringify(p.vue('j0')).includes('Joueur 1"'), true); // son nom reste dans la liste des joueurs
+    assert.equal(p.vue('j0').partie.joueurs.find(j => j.id === 'j1')!.role, undefined);
+    assert.throws(() => p.ecrire('j0', 'coucou'), /Silence/);
+    assert.equal(p.vue('j2').partie.messages.some(m => m.canal === 'loups'), false);
+    assert.deepEqual(p.voix('j0'), { parler: null, ecouter: [] });
+  } finally { mock.timers.reset(); }
+});
+
+test('corbeau : +2 voix contre le joueur désigné', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['corbeau', 'loup', 'villageois', 'villageois', 'villageois', 'villageois']);
+    p.agir('j1', 'mordre', 'j5'); finirEtape();
+    assert.equal(p.etape, 'corbeau');
+    p.agir('j0', 'marquer', 'j2'); finirEtape();
+    tick(DUREES_FIXES.aube); tick(20);
+    assert.equal(p.phase, 'vote');
+    p.agir('j3', 'voter', 'j4'); // 1 voix contre j4, 2 contre j2 grâce au corbeau
+    tick(20);
+    assert.equal(p.joueur('j2')!.vivant, false);
+    assert.equal(p.joueur('j4')!.vivant, true);
+  } finally { mock.timers.reset(); }
+});
+
+test('ancien : survit à la première attaque, pas à la deuxième', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['ancien', 'loup', 'villageois', 'villageois', 'villageois', 'villageois']);
+    p.agir('j1', 'mordre', 'j0'); finirEtape();
+    assert.equal(p.joueur('j0')!.vivant, true);
+    assert.match(p.vue('j0').partie.secrets.at(-1)!.texte, /survécu/);
+    tick(DUREES_FIXES.aube); tick(20); tick(20); tick(DUREES_FIXES.verdict);
+    p.agir('j1', 'mordre', 'j0'); finirEtape();
+    assert.equal(p.joueur('j0')!.vivant, false);
+  } finally { mock.timers.reset(); }
+});
+
+test('idiot du village : épargné au vote, révélé, ne vote plus', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['idiot', 'loup', 'villageois', 'villageois', 'villageois', 'villageois']);
+    p.agir('j1', 'mordre', 'j5'); finirEtape();
+    tick(DUREES_FIXES.aube); tick(20);
+    for (const id of ['j1', 'j2', 'j3', 'j4']) p.agir(id, 'voter', 'j0');
+    p.agir('j0', 'voter', 'j1');
+    tick(2.1);
+    assert.equal(p.joueur('j0')!.vivant, true);
+    assert.equal(p.vuePublique().joueurs.find(j => j.id === 'j0')!.role, 'idiot');
+    tick(DUREES_FIXES.verdict);
+    p.agir('j1', 'mordre', 'j4'); finirEtape();
+    tick(DUREES_FIXES.aube); tick(20);
+    assert.equal(p.vue('j0').partie.action, null);
+    assert.throws(() => p.agir('j0', 'voter', 'j1'), /droit de vote/);
+  } finally { mock.timers.reset(); }
+});
