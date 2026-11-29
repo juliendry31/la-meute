@@ -116,7 +116,9 @@ export class Place {
       largeur = Math.min(zw - Tf * 0.95 - 28 * k, Tf0 * (2.5 + 0.3 * n));
       // Sol peint assez haut : le cercle s'y pose. Sinon (téléphone), cercle plus rond et peinture remontée.
       let V = yf - (sol0 + 6) >= largeur * 0.2 ? clamp(yf - (sol0 + 6), largeur * 0.2, largeur * 0.34) : largeur * (mobile ? 0.44 : 0.3);
-      if (profond) V = Math.max(V, largeur * profond); // cercle plus profond : les rangs se séparent en hauteur (écrans en hauteur)
+      // cercle plus profond (vue un peu plus du dessus) ; sur ordinateur sans jamais sortir du sol peint (la peinture n'est ni agrandie ni décalée)
+      // sur ordinateur, le fond du cercle peut monter un peu au-dessus du début du sol peint (devant les maisons), sans toucher à la peinture
+      if (profond) V = mobile ? Math.max(V, largeur * profond) : Math.max(V, Math.min(largeur * profond, yf - (H - 1.45 * (bas - sol0) + 6))); // la peinture couvre toujours tout l'écran (agrandie de 45 % au plus : l'image d'origine est assez grande pour rester nette)
       yb = yf - V;
       // le fond du cercle doit laisser voir les têtes sous le bandeau du haut
       if (yb - Tf * rho < zt + 6 * k) { Tf = (yb - zt - 6 * k) / rho; continue; }
@@ -125,7 +127,7 @@ export class Place {
     // Sol peint trop bas pour la zone (téléphone) : on remonte (et agrandit) la peinture
     if (yb < sol0 - 4) {
       const G = yb - 6;
-      const s = clamp((H - G) / Math.max(1, bas - sol0), 1, 1.2);
+      const s = clamp((H - G) / Math.max(1, bas - sol0), 1, 1.45);
       decor = { dy: G - sol0 * s, s };
     }
     yh = (yb - rho * yf) / (1 - rho);
@@ -161,7 +163,7 @@ export class Place {
     if (this.salon || n < 2) { const L = this.calculer(); if (L) L.trou = 0; return L; }
     const t = this.table.getBoundingClientRect();
     const enHauteur = t.height > t.width * 0.85;
-    const hauts = enHauteur ? [0, 0.55, 0.75, 0.95] : [0, 0.42, 0.6];
+    const hauts = enHauteur ? [0.55, 0.75, 0.95, 0] : [0.5, 0.6, 0.42, 0]; // en partie on voit la place un peu plus du dessus
     const obstacles = ['#bas-gauche .ma-carte', '#bas-gauche .commandes-voix', '#cote', '.jeu .consigne', '#enseigne .hud-phase', '.jeu .sous-titre']
       .map(q => document.querySelector(q)).filter(el => el && el.offsetParent).map(el => el.getBoundingClientRect()).filter(b => b.width && b.height);
     let meilleur = null;
@@ -181,11 +183,13 @@ export class Place {
 
   // Boîtes à l'écran d'un perso posé en (x, z) : silhouette, points tête/corps, étiquette du pseudo
   boites(L, x, z, id) {
-    const Z = L.Zc - z, s = L.f / Z;
+    const Z = L.Zc - z, s = L.f / L.Zc; // tous les persos ont la même taille (celle du centre de la place)
     const px = L.cx + L.f * x / Z, py = L.yh + L.f * L.Hc / Z;
     const h = L.hp * s, w = h / RATIO_PERSO, haut = py - w * PIED;
-    const el = this.etats.get(id)?.el?.querySelector('.etiquette-nom');
-    const lw = (el?.offsetWidth || 100) * L.k, lh = (el?.offsetHeight || 24) * L.k;
+    // taille des étiquettes mémorisée (relire le DOM des centaines de fois par calcul ferait ramer)
+    const st = this.etats.get(id); let t = st?.tailleNom;
+    if (!t || t.v !== st.el?.querySelector('.etiquette-nom')?.dataset.v) { const el = st?.el?.querySelector('.etiquette-nom'); t = { v: el?.dataset.v, w: el?.offsetWidth || 100, h: el?.offsetHeight || 24 }; if (st && el) st.tailleNom = t; }
+    const lw = t.w * L.k, lh = t.h * L.k;
     return {
       x: px, y: py,
       perso: { l: px - w * 0.44, r: px + w * 0.44, t: haut + h * 0.04, b: py },
@@ -207,7 +211,7 @@ export class Place {
     // Feu : boîte des flammes à l'écran
     let F = null;
     if (feu) {
-      const e = clamp(L.hp / 0.3, 0.75, 1.35), P = (x, z, y) => { const Z = L.Zc - z; return [L.cx + L.f * x / Z, L.yh + L.f * (L.Hc - y) / Z]; };
+      const e = clamp(L.hp / 0.3, 0.55, 1.35), P = (x, z, y) => { const Z = L.Zc - z; return [L.cx + L.f * x / Z, L.yh + L.f * (L.Hc - y) / Z]; };
       const b = P(0, 0, 0), hautF = P(0, 0, 1.25 * e), g = P(-0.36 * e, 0, 0), d = P(0.36 * e, 0, 0);
       F = { l: g[0], r: d[0], t: hautF[1], b: b[1] };
     }
@@ -241,10 +245,10 @@ export class Place {
     if (!this.salon || es.length < 2) return;
     const moi = typeof this.moi === 'function' ? this.moi() : this.moi;
     const pas = 0.035;
-    for (let it = 0; it < 40; it++) {
+    for (let it = 0; it < 60; it++) {
       const bs = es.map(([id, e]) => this.boites(L, e.gx, e.gz, id));
       let bouge = false;
-      const pousser = ([id, e], dx) => { if (id === moi) return; const b = this.borneMarche(e.gx + dx, e.gz); e.gx = b.x; e.gz = b.z; bouge = true; };
+      const pousser = ([id, e], dx, dz = 0) => { if (id === moi) return; const b = this.borneMarche(e.gx + dx, e.gz + dz); e.gx = b.x; e.gz = b.z; bouge = true; };
       const dans = (p, r) => p[0] > r.l && p[0] < r.r && p[1] > r.t && p[1] < r.b;
       const croise = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2;
       for (let i = 0; i < es.length; i++) for (let j = 0; j < es.length; j++) {
@@ -252,13 +256,14 @@ export class Place {
         const a = bs[i], b = bs[j];
         const gene = (b.y > a.y && (dans(a.tete, b.perso) || dans(a.corps, b.perso) || croise(a.nom, b.nom))) || (j > i && croise(a.nom, b.nom));
         if (!gene) continue;
+        // a (derrière) s'écarte sur le côté et recule d'un pas ; b (devant) s'écarte de l'autre côté
         let sens = Math.sign(es[i][1].gx - es[j][1].gx) || (i < j ? -1 : 1);
-        if (es[j][0] === moi) pousser(es[i], sens * pas * 2);
-        else if (es[i][0] === moi) pousser(es[j], -sens * pas * 2);
-        else { pousser(es[i], sens * pas); pousser(es[j], -sens * pas); }
+        if (es[j][0] === moi) pousser(es[i], sens * pas * 2, -pas);
+        else if (es[i][0] === moi) pousser(es[j], -sens * pas * 2, pas * 0.5);
+        else { pousser(es[i], sens * pas, -pas * 0.8); pousser(es[j], -sens * pas); }
       }
       // derrière le feu : on se décale sur le côté
-      const e = clamp(L.hp / 0.3, 0.75, 1.35);
+      const e = clamp(L.hp / 0.3, 0.55, 1.35);
       for (let i = 0; i < es.length; i++) {
         const [id, st] = es[i];
         if (st.gz < 0 && Math.abs(st.gx) < 0.42 * e + 0.25 * L.hp / RATIO_PERSO) { pousser(es[i], (Math.sign(st.gx) || (i % 2 ? 1 : -1)) * pas); }
@@ -284,7 +289,7 @@ export class Place {
     let b = borner(x, z); const L = this.L; if (!L?.pave) return b;
     for (let i = 0; i < 2; i++) {
       const Z = L.Zc - b.z, sx = L.cx + L.f * b.x / Z;
-      const marge = 0.5 * L.hp * (L.f / Z) / RATIO_PERSO; // demi-largeur du perso à cette profondeur
+      const marge = 0.5 * L.hp * (L.f / L.Zc) / RATIO_PERSO; // demi-largeur d'un perso (même taille partout)
       const g = L.pave.g + marge, d = L.pave.d - marge;
       if (g >= d) break;
       if (sx < g) b = borner((g - L.cx) * Z / L.f, b.z); else if (sx > d) b = borner((d - L.cx) * Z / L.f, b.z); else break;
@@ -366,7 +371,7 @@ export class Place {
   poser(e) {
     const el = e.el, L = this.L; if (!el || !L) return;
     const p = this.projeter(e.x, e.z);
-    const h = L.hp * p.s, w = h / RATIO_PERSO;
+    const h = L.hp * L.f / L.Zc, w = h / RATIO_PERSO; // même taille pour tout le monde, devant comme au fond
     el.style.left = ((p.x - L.ox) / L.k).toFixed(1) + 'px';
     el.style.top = ((p.y - L.oy) / L.k).toFixed(1) + 'px';
     el.style.zIndex = String(100 + Math.round(p.y - L.oy));
@@ -400,7 +405,7 @@ export class Place {
   cadrerFeu() {
     const L = this.L;
     const p0 = this.projeter(0, 0);
-    const e = clamp(L.hp / 0.3, 0.75, 1.35);
+    const e = clamp(L.hp / 0.3, 0.55, 1.35);
     this.echelleFeu = e;
     // Lueur sur le sol peint (dans #fond, mélangée au décor)
     const rx = 1.35 * p0.s, ry = rx * (p0.y - L.yh) / L.f;
@@ -414,7 +419,7 @@ export class Place {
         x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
       }
       const boite = { x: Math.floor(x0), y: Math.floor(y0), w: Math.ceil(x1 - x0), h: Math.ceil(y1 - y0) };
-      this.feu.cadrer(L, boite, Math.min(devicePixelRatio || 1, 1.5), e);
+      this.feu.cadrer(L, boite, Math.min(devicePixelRatio || 1, 1.25), e);
       Object.assign(this.feu.canvas.style, {
         left: (boite.x - L.ox) / L.k + 'px', top: (boite.y - L.oy) / L.k + 'px',
         width: boite.w / L.k + 'px', height: boite.h / L.k + 'px', zIndex: z,
@@ -440,6 +445,10 @@ export class Place {
       const L = this.mettreEnPlace();
       if (L) {
         const trouAvant = this.L?.trou;
+        // Passage du salon à la partie : la caméra se lève doucement au lieu de sauter
+        if (this.L && this._modeCam !== undefined && this._modeCam !== this.salon) this.travelling = { de: this.L, vers: L, t0: now, d: 1800 };
+        else if (this.travelling) this.travelling.vers = L; // la zone a encore bougé pendant le mouvement : on vise la nouvelle mise en place
+        this._modeCam = this.salon;
         this.L = L; this.sale = false;
         if (!this.salon) {
           const n = this.etats.size;
@@ -455,6 +464,7 @@ export class Place {
       }
     }
     if (!this.L) return;
+    if (this.travelling) this.avancerTravelling(now);
     this.clavier(dt);
     for (const e of this.etats.values()) {
       const bouge = this.marcher(e, dt);
@@ -465,7 +475,20 @@ export class Place {
       }
     }
     this.lueur.style.opacity = (0.28 + this.nuit * 0.72).toFixed(3);
-    this.feu?.rendre(this.t, dt, this.nuit);
+    // Feu 3D rendu à 30 images/s au plus (deux fois moins de travail, à l'œil c'est pareil)
+    if (this.feu && now - (this._dernierFeu || 0) >= 32) { const dtF = Math.min(0.25, (now - (this._dernierFeu || now - 16)) / 1000); this._dernierFeu = now; this.feu.rendre(this.t, dtF, this.nuit); }
+  }
+
+  // Caméra intermédiaire entre deux mises en place (mouvement doux)
+  avancerTravelling(now) {
+    const T = this.travelling, k = Math.min(1, (now - T.t0) / T.d), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    const m = (a, b) => a + (b - a) * e;
+    const A = T.de, B = T.vers;
+    this.L = { ...B, cx: m(A.cx, B.cx), yh: m(A.yh, B.yh), Zc: m(A.Zc, B.Zc), f: m(A.f, B.f), Hc: m(A.Hc, B.Hc), hp: m(A.hp, B.hp), decor: { dy: m(A.decor.dy, B.decor.dy), s: m(A.decor.s, B.decor.s) } };
+    if (this.decor?.isConnected) this.decor.style.transform = `translateY(${this.L.decor.dy.toFixed(1)}px) scale(${this.L.decor.s.toFixed(4)})`;
+    this.cadrerFeu();
+    for (const st of this.etats.values()) this.poser(st);
+    if (k >= 1) { this.L = B; this.travelling = null; }
   }
 
   // Avance mon personnage tant qu'une touche de direction est enfoncée (haut = vers le fond de la place)

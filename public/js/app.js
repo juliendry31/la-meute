@@ -590,6 +590,7 @@ const enJeu = () => E.vue && !['lobby', 'fin'].includes(E.vue.partie.phase);
 function montrerJeu() {
   app.innerHTML = `<div class="jeu">
     <div class="table" id="table"><div class="feu-centre">${art.feu()}</div></div>
+    <div class="lucioles">${Array.from({ length: 12 }, (_, i) => `<i style="left:${5 + Math.random() * 90}%;top:${35 + Math.random() * 55}%;animation-delay:${(i * 0.6).toFixed(1)}s;animation-duration:${6 + Math.random() * 4}s"></i>`).join('')}</div>
     <div class="barre-haut"><a href="/" data-lien id="b-quitter" title="Quitter la partie" style="text-decoration:none">${art.logo()}</a>
       <div style="display:flex;gap:8px"><button class="btn-ico" id="b-reglages" title="Réglages">${art.icone('roue')}</button><a href="/" data-lien class="btn-ico sortie" id="b-sortir" title="Quitter la partie et revenir au lobby">${art.icone('porte')}</a></div></div>
     <div id="enseigne"></div><div class="sous-titre" id="sous-titre"></div>
@@ -673,9 +674,9 @@ function boucleTemps() {
         c.classList.toggle('urgent', reste < 10000 && reste > 0);
       });
     }
-    requestAnimationFrame(t);
+    setTimeout(t, 200); // 5 fois par seconde suffit pour le chrono (au lieu de 60) : moins de calcul
   };
-  requestAnimationFrame(t);
+  t();
 }
 
 // ----- Médaillons autour du feu -----
@@ -1002,6 +1003,21 @@ function brancherInfobulleRoles() {
 }
 
 // ----- Panneau du rassemblement (avant la partie) -----
+// Liste des joueurs du salon : qui est prêt, et un clic ouvre le menu du joueur (profil, volume ; exclure, couper le micro pour le chef)
+function listeJoueursSalon(p) {
+  const tri = [...p.joueurs].sort((a, b) => (b.id === p.hoteId) - (a.id === p.hoteId) || (b.pret - a.pret));
+  return `<div class="liste-salon">${tri.map(j => {
+    const chef = j.id === p.hoteId;
+    return `<button type="button" class="ligne-joueur ${chef ? 'chef' : j.pret ? 'pret' : 'attend'}" data-jl="${h(j.id)}">
+      <span class="tete-l">${tete(j.id, j.apparence)}</span><span class="nom-l">${chef ? art.icone('couronne') : ''}${h(j.nom)}</span>
+      <span class="etat-l">${chef ? 'Chef' : j.pret ? `${art.icone('ok')} Prêt` : 'Pas prêt'}</span></button>`;
+  }).join('')}</div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-jl]'); if (!b) return;
+  e.stopPropagation(); const r = b.getBoundingClientRect(); popoverJoueur(b.dataset.jl, r.right + 6, r.top);
+}, true);
+
 function majRassemblement() {
   brancherInfobulleRoles();
   const el = $('#rassemblement'); if (!el) return;
@@ -1034,6 +1050,7 @@ function majRassemblement() {
       <div class="resume-tete"><span class="titre">${h(p.reglages.nom || 'Partie')}</span><span class="code-partie">${code}</span></div>
       <div class="resume-prets"><div class="ligne"><span>${art.icone('ok')} Joueurs prêts</span><b>${prets} / ${aPreparer}</b></div>
         <div class="jauge-prets"><i style="width:${aPreparer ? Math.round(prets / aPreparer * 100) : 0}%"></i></div></div>
+      ${listeJoueursSalon(p)}
       <div class="resume-bloc"><small>Rôles en jeu</small><div class="puces-roles">${puces}</div></div>
       <div class="resume-bloc"><small>Durées</small><div class="resume-regles"><span>${art.icone('soleil')} Débat <b>${r.dureeDebat} s</b></span><span>${art.icone('vote')} Vote <b>${r.dureeVote} s</b></span><span>${art.icone('lune')} Nuit <b>${r.dureeEtapeNuit} s</b></span></div></div>
       ${r.vocal || r.mortsVoientRoles ? `<div class="resume-pied">${r.vocal ? `<span>${art.icone('micro')} Vocal</span>` : ''}${r.mortsVoientRoles ? `<span>${art.icone('crane')} Les morts voient les rôles</span>` : ''}</div>` : ''}
@@ -1043,7 +1060,7 @@ function majRassemblement() {
 
   // ----- Chef de la partie : panneau à onglets
   el.className = '';
-  const onglet = E.ongletSalon || 'roles';
+  const onglet = E.ongletSalon || 'joueurs';
   const garderScroll = $('.contenu', el)?.scrollTop || 0;
   const inter = (nom, label, val, detail = '') => `<label class="interrupteur"><span>${label}${detail ? `<small>${detail}</small>` : ''}</span><input type="checkbox" data-r="${nom}" ${val ? 'checked' : ''}></label>`;
   const stepper = (nom, val, unite = '') => `<span class="stepper" data-c="${nom}"><button type="button" data-d="-1" aria-label="Moins">−</button>`
@@ -1088,9 +1105,9 @@ function majRassemblement() {
     <div class="entete-salon">
       <div class="invitation"><span class="code-partie" title="Code de la partie">${code}</span>
         <button class="btn mini braise" data-h="copier" ${p.lienActif ? '' : 'disabled'}>${art.icone('lien')} Copier le lien d'invitation</button></div>
-      <div class="onglets-salon">${[['roles', 'Rôles'], ['regles', 'Règles'], ['acces', `Accès${p.attente?.length ? ` <i class="pastille-n">${p.attente.length}</i>` : ''}`]].map(([k, t]) => `<button data-onglet="${k}" class="${onglet === k ? 'actif' : ''}">${t}</button>`).join('')}</div>
+      <div class="onglets-salon">${[['joueurs', `Joueurs <i class="pastille-n neutre">${p.joueurs.length}</i>`], ['roles', 'Rôles'], ['regles', 'Règles'], ['acces', `Accès${p.attente?.length ? ` <i class="pastille-n">${p.attente.length}</i>` : ''}`]].map(([k, t]) => `<button data-onglet="${k}" class="${onglet === k ? 'actif' : ''}">${t}</button>`).join('')}</div>
     </div>
-    <div class="contenu">${onglet === 'roles' ? pageRoles : onglet === 'regles' ? pageRegles : pageAcces}</div>
+    <div class="contenu">${onglet === 'joueurs' ? listeJoueursSalon(p) : onglet === 'roles' ? pageRoles : onglet === 'regles' ? pageRegles : pageAcces}</div>
     <div class="pied"><button class="btn braise grand plein" data-h="lancer" ${p.joueurs.length < 5 || prets < aPreparer ? 'disabled' : ''}>Lancer la partie</button>
       <span class="petit" style="text-align:center">${p.joueurs.length < 5 ? `Encore ${5 - p.joueurs.length} joueur${5 - p.joueurs.length > 1 ? 's' : ''} pour commencer` : prets < aPreparer ? `En attente : ${prets}/${aPreparer} joueurs prêts` : 'Tout le monde est prêt !'}</span></div></div>`;
   $('.contenu', el).scrollTop = garderScroll;
@@ -1231,7 +1248,7 @@ function surAnimation(a) {
   if (E.mode === 'prive') return;
   const p = E.vue?.partie || E.publique;
   switch (a.type) {
-    case 'distribution': sons.effets.carte(); setTimeout(() => montrerRevelation(false), 300); break;
+    case 'distribution': ouverturePartie(); setTimeout(() => { sons.effets.carte(); montrerRevelation(false); }, 3400); break;
     case 'coucher': titrePhase(`Nuit ${(p?.tour || 0) + 1}`, 'Le village s\'endort', 'nuit'); break;
     case 'lever': setTimeout(() => sons.effets.cloche(), 400); titrePhase(`Jour ${p?.tour || 1}`, 'Le soleil se lève'); break;
     case 'vote': sons.effets.tambour(); break;
@@ -1240,6 +1257,19 @@ function surAnimation(a) {
     case 'mort': fileMorts = fileMorts.then(() => annonceMort(a)); break;
     case 'fin': fileMorts = fileMorts.then(() => attendre(600)).then(() => { sons.effets.victoire(); }); break;
   }
+}
+// Ouverture de la partie : l'écran s'assombrit, des yeux s'allument dans la nuit, le titre apparaît au centre
+function ouverturePartie() {
+  if ($('.ouverture')) return;
+  const d = document.createElement('div'); d.className = 'ouverture';
+  const yeux = Array.from({ length: 7 }, (_, i) => `<i class="yeux" style="left:${8 + Math.random() * 84}%;top:${12 + Math.random() * 70}%;animation-delay:${0.5 + i * 0.22 + Math.random() * 0.3}s;--t:${0.7 + Math.random() * 0.6}"></i>`).join('');
+  const braises = Array.from({ length: 18 }, () => `<b class="braise-o" style="left:${30 + Math.random() * 40}%;animation-delay:${Math.random() * 2.5}s;animation-duration:${2.4 + Math.random() * 1.6}s"></b>`).join('');
+  d.innerHTML = `<div class="brume-o"></div>${yeux}${braises}
+    <div class="centre-o"><div class="lune-o"></div><div class="titre-o">La nuit tombe sur le village</div><div class="sous-o">Que la chasse commence…</div></div>`;
+  document.body.append(d);
+  setTimeout(() => sons.effets.hurlement?.(), 900);
+  setTimeout(() => d.classList.add('fin'), 2800);
+  setTimeout(() => d.remove(), 3600);
 }
 function titrePhase(t, sous, mode = 'jour') {
   const d = document.createElement('div'); d.className = 'titre-phase ' + mode;
