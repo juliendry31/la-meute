@@ -1,9 +1,9 @@
 // Définition modulaire des rôles. Ajouter un rôle = ajouter une entrée ici
 // (+ son étape de nuit dans game.ts si son pouvoir agit la nuit).
 
-export type Camp = 'village' | 'loups';
-export type RoleId = 'loup' | 'villageois' | 'voyante' | 'sorciere' | 'chasseur' | 'salvateur' | 'cupidon' | 'petitefille' | 'corbeau' | 'ancien' | 'idiot';
-export type EtapeNuit = 'cupidon' | 'salvateur' | 'voyante' | 'loups' | 'corbeau' | 'sorciere';
+export type Camp = 'village' | 'loups' | 'solo';
+export type RoleId = 'loup' | 'villageois' | 'voyante' | 'sorciere' | 'chasseur' | 'salvateur' | 'cupidon' | 'petitefille' | 'corbeau' | 'ancien' | 'idiot' | 'voleur' | 'loupnoir' | 'flute';
+export type EtapeNuit = 'voleur' | 'loupnoir' | 'flute' | 'cupidon' | 'salvateur' | 'voyante' | 'loups' | 'corbeau' | 'sorciere';
 
 export interface RoleDef {
   id: RoleId;
@@ -66,6 +66,21 @@ export const ROLES: Record<RoleId, RoleDef> = {
     pouvoir: "Tu es robuste : tu survis à la première attaque des loups.",
     victoire: "Gagne avec le village.",
   },
+  loupnoir: {
+    id: 'loupnoir', nom: 'Loup Noir', camp: 'loups', etapeNuit: 'loupnoir', max: 1,
+    pouvoir: "Tu chasses avec la meute. Une fois dans la partie, tu peux infecter la victime des loups au lieu de la tuer : elle devient loup-garou.",
+    victoire: "Gagne quand les loups sont aussi nombreux que les villageois.",
+  },
+  flute: {
+    id: 'flute', nom: 'Joueur de flûte', camp: 'solo', etapeNuit: 'flute', max: 1,
+    pouvoir: "Chaque nuit, tu envoûtes deux joueurs. Les envoûtés se reconnaissent entre eux, mais ne savent pas qui tu es.",
+    victoire: "Gagne seul quand tous les joueurs encore en vie sont envoûtés.",
+  },
+  voleur: {
+    id: 'voleur', nom: 'Voleur', camp: 'village', etapeNuit: 'voleur', max: 1,
+    pouvoir: "La première nuit, tu peux voler la carte d'un joueur : tu prends son rôle et il devient simple villageois.",
+    victoire: "Gagne avec le camp du rôle volé (avec le village si tu ne voles rien).",
+  },
   idiot: {
     id: 'idiot', nom: 'Idiot du village', camp: 'village', max: 1,
     pouvoir: "Si le village vote contre toi, ta carte est révélée et tu restes en vie, mais tu ne pourras plus voter.",
@@ -73,7 +88,8 @@ export const ROLES: Record<RoleId, RoleDef> = {
   },
 };
 
-export const ORDRE_NUIT: EtapeNuit[] = ['cupidon', 'salvateur', 'voyante', 'loups', 'corbeau', 'sorciere'];
+export const ORDRE_NUIT: EtapeNuit[] = ['voleur', 'cupidon', 'salvateur', 'voyante', 'loups', 'loupnoir', 'corbeau', 'sorciere', 'flute'];
+export const estLoup = (r?: RoleId | null) => !!r && ROLES[r].camp === 'loups';
 export const FEMININ: Partial<Record<RoleId, boolean>> = { voyante: true, sorciere: true, petitefille: true };
 
 export type Composition = Partial<Record<RoleId, number>>;
@@ -96,7 +112,7 @@ export function construireDeck(n: number, compo: Composition): RoleId[] {
     for (let i = 0; i < Math.min(k, max); i++) deck.push(r);
   }
   if (deck.length > n) throw new Error(`Trop de rôles : ${deck.length} rôles pour ${n} joueurs. Retire un rôle dans la composition.`);
-  if (!deck.includes('loup')) throw new Error('Il faut au moins un loup-garou');
+  if (!deck.some(x => ROLES[x].camp === 'loups')) throw new Error('Il faut au moins un loup-garou');
   while (deck.length < n) deck.push('villageois');
   return deck;
 }
