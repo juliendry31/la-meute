@@ -63,7 +63,7 @@ export const ROLES: Record<RoleId, RoleDef> = {
   },
   ancien: {
     id: 'ancien', nom: 'Ancien', camp: 'village', max: 1,
-    pouvoir: "Tu es robuste : la première fois que les loups t'attaquent, tu survis et tu es prévenu en secret. La deuxième attaque des loups est fatale. Tu n'es pas protégé contre le vote du village ni contre la potion de mort.",
+    pouvoir: "Tu es robuste : la première fois que les loups t'attaquent, tu survis et tu es prévenu en secret ; la deuxième attaque des loups est fatale. Mais si c'est le village qui te tue (vote, potion de mort de la sorcière ou balle du chasseur), tous les villageois perdent leurs pouvoirs jusqu'à la fin de la partie : la voyante, la sorcière, le chasseur, le salvateur, le corbeau, la petite fille et l'idiot ne servent plus à rien.",
     victoire: "Gagne avec le village.",
   },
   loupnoir: {

@@ -102,6 +102,7 @@ export class Partie {
   private corbeauFait = false;
   private voleurFait = false;
   private infectionUtilisee = false;
+  pouvoirsPerdus = false; // l'Ancien a été tué par le village : les villageois perdent leurs pouvoirs
   private loupNoirFait = false;
   envoutes = new Set<string>();
   private fluteChoix: string[] = [];
@@ -464,7 +465,7 @@ export class Partie {
     this.potions = { vie: true, mort: true };
     this.prets.clear();
     this.positions.clear();
-    this.amoureux = null; this.cupidonChoix = []; this.cupidonFait = false; this.voleurFait = false; this.infectionUtilisee = false; this.envoutes.clear(); this.dernierProtege = null;
+    this.amoureux = null; this.cupidonChoix = []; this.cupidonFait = false; this.voleurFait = false; this.infectionUtilisee = false; this.envoutes.clear(); this.pouvoirsPerdus = false; this.dernierProtege = null;
     this.corbeauMarque = null; this.anciensBlesses.clear(); this.idiotsReveles.clear();
     this.passer('distribution', DUREES_FIXES.distribution, () => this.debutNuit());
     this.annoncer('distribution', 'Les cartes ont été distribuées. Découvrez votre rôle… et gardez-le secret.');
@@ -506,6 +507,7 @@ export class Partie {
       if (e === 'sorciere' && !this.potions.vie && !this.potions.mort) continue;
       if (e === 'cupidon' && (this.tour > 1 || this.amoureux)) continue;
       if (e === 'voleur' && (this.tour > 1 || this.voleurFait)) continue;
+      if (this.pouvoirsPerdus && ROLES[acteurs[0].role!].camp === 'village') continue; // plus de pouvoirs pour le village
       if (e === 'loupnoir' && (this.infectionUtilisee || !this.cibleLoups)) continue;
       if (e === 'flute' && !this.ciblesFlute(acteurs[0]).length) continue;
       this.etape = e;
@@ -577,13 +579,18 @@ export class Partie {
       j.vivant = false;
       const role = ROLES[j.role!];
       const raisons: Record<string, string> = {
-        nuit: 'est mort cette nuit', vote: 'a été éliminé par le village',
+        nuit: 'est mort cette nuit', poison: 'est mort cette nuit', vote: 'a été éliminé par le village',
         chasseur: 'a été abattu par le chasseur', expulsion: 'a quitté le village', abandon: 'a quitté la partie',
         chagrin: 'est mort de chagrin',
       };
       this.evenement({ t: Date.now(), type: 'mort', cible: id, role: j.role, texte: `${j.nom} ${raisons[cause] || 'est mort'}. C'était ${FEMININ[j.role!] ? 'la' : 'le'} ${role.nom}.` });
       this.bus.animation('mort', { id, role: j.role, cause });
-      if (j.role === 'chasseur' && cause !== 'expulsion' && cause !== 'abandon') this.chasseursEnAttente.push(id);
+      if (j.role === 'chasseur' && cause !== 'expulsion' && cause !== 'abandon' && !this.pouvoirsPerdus) this.chasseursEnAttente.push(id);
+      // L'Ancien tué par le village (vote, potion de mort, balle du chasseur) : tous les villageois perdent leurs pouvoirs
+      if (j.role === 'ancien' && ['vote', 'poison', 'chasseur'].includes(cause) && !this.pouvoirsPerdus) {
+        this.pouvoirsPerdus = true;
+        this.evenement({ t: Date.now(), type: 'info', cible: id, role: 'ancien', texte: "Le village a tué l'Ancien ! Accablés de honte, tous les villageois perdent leurs pouvoirs jusqu'à la fin de la partie." });
+      }
       // L'amoureux survivant meurt de chagrin
       if (this.amoureux?.includes(id)) {
         const autre = this.amoureux.find(x => x !== id)!;
@@ -608,7 +615,8 @@ export class Partie {
     this.mortsNuit = [...morts];
     const nbMorts = Math.min(2, this.mortsNuit.length);
     this.annoncer('jour', ['Le jour se lève sur le village. Par miracle, personne n\'est mort cette nuit.', 'Le jour se lève sur le village… Un corps a été découvert.', 'Le jour se lève sur le village… Deux corps ont été découverts.'][nbMorts], 'jour_' + nbMorts);
-    this.tuer(this.mortsNuit, 'nuit');
+    this.tuer(this.mortsNuit.filter(x => x !== this.poisonCible), 'nuit');
+    if (this.poisonCible) this.tuer([this.poisonCible], 'poison');
     this.bus.animation('lever');
     this.suiteApresMorts = () => this.debat();
     this.passer('aube', DUREES_FIXES.aube, () => this.apresMorts());
@@ -659,7 +667,7 @@ export class Partie {
     this.systeme(recap.length ? `Résultat du vote : ${recap.join(' · ')}` : 'Personne n\'a voté.', 'vote');
     this.annoncer('verdict', elu ? 'Le village a rendu son verdict.' : 'Le village n\'a pas réussi à se mettre d\'accord.', elu ? 'verdict_oui' : 'verdict_non');
     const idiot = elu ? this.joueur(elu) : null;
-    if (idiot && idiot.role === 'idiot' && !this.idiotsReveles.has(idiot.id)) {
+    if (idiot && idiot.role === 'idiot' && !this.idiotsReveles.has(idiot.id) && !this.pouvoirsPerdus) {
       this.idiotsReveles.add(idiot.id);
       this.evenement({ t: Date.now(), type: 'info', cible: idiot.id, role: 'idiot', texte: `${idiot.nom} était l'Idiot du village ! Le village l'épargne, mais il ne pourra plus voter.` });
       this.bus.animation('revelation', { id: idiot.id, role: 'idiot' });
@@ -855,7 +863,7 @@ export class Partie {
     if (!j) return this.statut(id) === 'spectateur' && enJeu ? ['village', 'morts'] : ['village'];
     if (!enJeu) return ['village'];
     const c: Canal[] = ['village'];
-    if (estLoup(j.role) || (j.role === 'petitefille' && j.vivant) || (!j.vivant && this.reglages.mortsVoientRoles)) c.push('loups');
+    if (estLoup(j.role) || (j.role === 'petitefille' && j.vivant && !this.pouvoirsPerdus) || (!j.vivant && this.reglages.mortsVoientRoles)) c.push('loups');
     if (!j.vivant) c.push('morts');
     return c;
   }
@@ -956,7 +964,7 @@ export class Partie {
         typeAttente: this.attente.find(a => a.id === id)?.type },
       partie: {
         code: this.code, phase: this.phase, etape: this.etape, finPhase: this.finPhase, maintenant: Date.now(), tour: this.tour,
-        vainqueur: this.vainqueur, verrouillee: this.verrouillee, hoteId: this.hoteId,
+        vainqueur: this.vainqueur, verrouillee: this.verrouillee, hoteId: this.hoteId, pouvoirsPerdus: this.pouvoirsPerdus || undefined,
         reglages: { ...reglagesPublics, motDePasse: estHote ? motDePasse : undefined, protegee: !!motDePasse },
         lien: estHote ? this.lien : undefined, lienActif: this.lienActif, cleObs: estHote ? this.cleObs : undefined,
         potions: moi?.role === 'sorciere' || this.phase === 'fin' ? this.potions : undefined,
