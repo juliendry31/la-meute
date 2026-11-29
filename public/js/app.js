@@ -159,7 +159,7 @@ function blocConnexion({ resume = null, invite = true, titre = 'Entrer au villag
     <div class="boutons-auth">
       ${E.discordDispo ? `<button type="button" class="btn discord plein" data-auth="discord">${logoDiscord('', true)} Continuer avec Discord</button>` : ''}
       ${E.googleDispo ? `<button type="button" class="btn google plein" data-auth="google">${logoGoogle()} Continuer avec Google</button>` : ''}
-      <button type="button" class="btn clair plein" data-auth="email" aria-expanded="false">${ICONE_EMAIL} Avec mon e-mail</button>
+      <div class="duo-auth"><button type="button" class="btn braise" data-auth="inscription">S'inscrire</button><button type="button" class="btn clair" data-auth="connexion">Se connecter</button></div>
     </div>
     <form class="form-email" id="f-email" hidden novalidate>
       <div class="segment onglets-email"><button type="button" data-m="inscription" class="actif">Créer un compte</button><button type="button" data-m="connexion">J'ai déjà un compte</button></div>
@@ -196,8 +196,11 @@ function brancherConnexion(racine, apres) {
     const suite = encodeURIComponent(location.pathname);
     if (b.dataset.auth === 'discord') location.href = '/auth/discord?suite=' + suite;
     if (b.dataset.auth === 'google') location.href = '/auth/google?suite=' + suite;
-    if (b.dataset.auth === 'email') {
-      form.hidden = !form.hidden; b.setAttribute('aria-expanded', String(!form.hidden)); b.classList.toggle('ouvert', !form.hidden);
+    if (b.dataset.auth === 'inscription' || b.dataset.auth === 'connexion') {
+      const meme = !form.hidden && mode === b.dataset.auth;
+      mode = b.dataset.auth; majMode();
+      form.hidden = meme;
+      $$('[data-auth="inscription"], [data-auth="connexion"]', racine).forEach(x => { const actif = form.hidden ? x.dataset.auth === 'inscription' : x === b; x.classList.toggle('braise', actif); x.classList.toggle('clair', !actif); });
       if (!form.hidden) { const p = $('[name=pseudo]', form); if (!p.value) p.value = E.moi?.nom || $('#pseudo', racine)?.value || ''; (mode === 'inscription' && !p.value ? p : $('[name=email]', form)).focus(); }
     }
   });
@@ -223,8 +226,8 @@ function brancherConnexion(racine, apres) {
     e.preventDefault();
     const pseudo = $('#pseudo', racine).value.trim();
     try {
-      const r = await api('/api/invite', { pseudo });
-      garder('dernier', { pseudo });
+      const r = await api('/api/invite', { pseudo, apparence: apparenceLocale() || undefined });
+      garder('dernier', { pseudo }); oublierApparenceLocale();
       E.moi = r.utilisateur; await chargerMoi().catch(() => {}); connecterSocket(); apres();
     } catch (err) { toast(err.message, true); }
   });
@@ -253,7 +256,6 @@ async function pageAccueil({ lien, code }) {
       ${art.logo('geant')}
       <p class="accroche">Loups-Garous en ligne, en vocal, entre amis ou avec la communauté.</p>
       <div class="defile-persos">${['Ambre', 'Basile', 'Céleste', 'Dorian', 'Elise'].map((n, i) => `<div class="perso ${i === 2 ? 'exp-coucou centre' : ''}">${i === 2 && apparenceLocale() ? perso('moi', apparenceLocale()) : perso('accueil-' + n)}</div>`).join('')}</div>
-      <button class="btn clair b-mon-perso" type="button" id="b-mon-perso">${ICONE_PERSO} Créer mon personnage</button>
       <div class="pouls-village verre fonce" id="pouls"><span><i class="point-vert"></i><b id="a-ligne">–</b> <span id="a-ligne-t">joueurs en ligne</span></span><span><b id="a-cours">–</b> <span id="a-cours-t">parties en cours</span></span><span class="tetes-pouls" id="a-tetes"></span></div>
     </div>
     <div class="accueil-connexion">
@@ -264,7 +266,6 @@ async function pageAccueil({ lien, code }) {
     </div>
   </div></section>`;
   brancherConnexion(app, () => route());
-  $('#b-mon-perso').addEventListener('click', () => ouvrirGarderobe());
   api('/api/communaute').then(r => {
     if (!$('#pouls')) return;
     $('#a-ligne').textContent = r.nbEnLigne; $('#a-cours').textContent = r.enCours;
