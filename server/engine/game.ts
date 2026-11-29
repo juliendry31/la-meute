@@ -409,6 +409,7 @@ export class Partie {
   basculerPret(id: string) {
     const j = this.joueur(id);
     if (!j || this.phase !== 'lobby') refuser('Pas maintenant.');
+    if (id === this.hoteId) refuser('Le chef lance la partie, il n\'a pas besoin de se mettre prêt.');
     if (this.prets.has(id)) { this.prets.delete(id); this.systeme(`${j!.nom} n'est plus prêt`); }
     else { this.prets.add(id); this.systeme(`${j!.nom} est prêt !`, 'pret'); }
     this.bus.changement();
@@ -452,6 +453,8 @@ export class Partie {
     this.exigerHote(hote);
     if (this.phase !== 'lobby') refuser('La partie est déjà lancée.');
     if (this.joueurs.length < MIN_JOUEURS) refuser(`Il faut au moins ${MIN_JOUEURS} joueurs.`);
+    const pasPrets = this.joueurs.filter(j => j.id !== this.hoteId && !this.prets.has(j.id));
+    if (pasPrets.length) refuser(pasPrets.length === 1 ? `${pasPrets[0].nom} n'est pas encore prêt.` : `${pasPrets.length} joueurs ne sont pas encore prêts.`);
     this.ajusterCompo();
     let deck: RoleId[];
     try { deck = construireDeck(this.joueurs.length, this.reglages.composition); }
@@ -891,7 +894,7 @@ export class Partie {
 
   // ---------- Vocal (contrôlé par le serveur) ----------
   // Renvoie, pour chaque membre, le canal où il peut parler et ceux qu'il entend.
-  voix(id: string): { parler: Canal | null; ecouter: Canal[] } {
+  voix(id: string): { parler: Canal | null; ecouter: Canal[]; brouille?: boolean } {
     if (!this.reglages.vocal) return { parler: null, ecouter: [] };
     const j = this.joueur(id);
     const ouvert = this.phase === 'lobby' || this.phase === 'fin' || this.phase === 'distribution';
@@ -909,6 +912,8 @@ export class Partie {
     }
     if (this.phase === 'nuit') {
       if (estLoup(j.role) && this.etape === 'loups') return { parler: parlerSi('loups'), ecouter: ['loups'] };
+      // La petite fille entend les loups, mais leurs voix lui arrivent brouillées (méconnaissables)
+      if (j.role === 'petitefille' && this.etape === 'loups' && !this.pouvoirsPerdus) return { parler: null, ecouter: ['loups'], brouille: true };
       return { parler: null, ecouter: [] };
     }
     return { parler: parlerSi('village'), ecouter: ['village'] };
