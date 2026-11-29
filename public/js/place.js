@@ -6,7 +6,9 @@
 
 export const PLACE = { min: 0.3, max: 1.08 }; // mêmes bornes que le serveur (server/engine/game.ts)
 export const placeCercle = (i, n) => {
-  const a = Math.PI / 2 + ((i + 0.5) / Math.max(1, n)) * Math.PI * 2;
+  // Décalage pour que personne ne se tienne pile derrière le feu (ni pile devant) : demi-cran si pair, quart de cran si impair
+  const d = n % 2 ? 0.25 : 0.5;
+  const a = Math.PI / 2 + ((i + d) / Math.max(1, n)) * Math.PI * 2;
   return { x: Math.cos(a), z: Math.sin(a) };
 };
 

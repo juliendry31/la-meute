@@ -576,7 +576,8 @@ const NOMS_PHASES = {
   aube: ['Aube', 'Le village découvre la nuit passée'], chasseur: ['Dernière balle', 'Le chasseur vise…'],
   debat: ['Jour', 'Débattez : qui sont les loups ?'], vote: ['Jour', 'Le village vote'], verdict: ['Verdict', 'Le village a tranché'], fin: ['Fin de partie', ''],
 };
-const ETAPES = { cupidon: 'Cupidon décoche ses flèches', salvateur: 'Le salvateur veille', voyante: 'La voyante sonde les âmes', loups: 'Les loups chassent', corbeau: 'Le corbeau survole le village', sorciere: 'La sorcière prépare ses potions' };
+const estLoup = (r) => !!r && E.roles?.[r]?.camp === 'loups';
+const ETAPES = { loupnoir: 'Le loup noir s\'attarde', flute: 'La flûte résonne dans la nuit', voleur: 'Le voleur rôde dans l\'ombre', cupidon: 'Cupidon décoche ses flèches', salvateur: 'Le salvateur veille', voyante: 'La voyante sonde les âmes', loups: 'Les loups chassent', corbeau: 'Le corbeau survole le village', sorciere: 'La sorcière prépare ses potions' };
 const masque = () => E.prefs.streamer;
 const enJeu = () => E.vue && !['lobby', 'fin'].includes(E.vue.partie.phase);
 
@@ -680,8 +681,8 @@ function positions(n) {
   }
   return out;
 }
-const COULEURS_ACTION = { voter: '#ff4d5e', mordre: '#ff3b3b', voir: '#8b6cff', tirer: '#ffb547', poison: '#35d48f', sorciere: '#35d48f', unir: '#ff6fa8', proteger: '#5db4ff', marquer: '#9fb0c8' };
-const ICONES_ACTION = { voter: 'vote', mordre: 'crocs', voir: 'oeil', tirer: 'cible', poison: 'sorciere', unir: 'cupidon', proteger: 'salvateur', marquer: 'corbeau' };
+const COULEURS_ACTION = { voter: '#ff4d5e', mordre: '#ff3b3b', voir: '#8b6cff', tirer: '#ffb547', poison: '#35d48f', sorciere: '#35d48f', unir: '#ff6fa8', proteger: '#5db4ff', marquer: '#9fb0c8', voler: '#e2bf63', infecter: '#b46aff', charmer: '#4ff0c6' };
+const ICONES_ACTION = { voter: 'vote', mordre: 'crocs', voir: 'oeil', tirer: 'cible', poison: 'sorciere', unir: 'cupidon', proteger: 'salvateur', marquer: 'corbeau', voler: 'voleur', infecter: 'loupnoir', charmer: 'flute' };
 
 function roleAffiche(j) {
   if (!j.role) return null;
@@ -703,7 +704,7 @@ function majTable(racine = $('#table'), vue = E.vue) {
   const comptes = {}; for (const j of p.joueurs) if (j.vote) (comptes[j.vote] ||= []).push(j.nom);
   const loupsChoix = {}; for (const j of p.joueurs) if (j.choixLoup && !masque()) (loupsChoix[j.choixLoup] ||= []).push(j.nom);
   const nuit = p.phase === 'nuit';
-  const voitLoups = moi && !masque() && (moi.role === 'loup' || (!moi.vivant && p.reglages?.mortsVoientRoles));
+  const voitLoups = moi && !masque() && (estLoup(moi.role) || (!moi.vivant && p.reglages?.mortsVoientRoles));
   const presents = new Set();
   p.joueurs.forEach((j, i) => {
     presents.add(j.id);
@@ -719,8 +720,8 @@ function majTable(racine = $('#table'), vue = E.vue) {
     const ciblable = cibles.has(j.id), choisi = action?.choix === j.id || !!action?.choixMultiples?.includes(j.id);
     const estMoi = moi?.id === j.id;
     const enAction = estMoi && !!p.action && !masque();
-    const dort = nuit && j.vivant && !enAction && !(voitLoups && j.role === 'loup');
-    const yeuxLoup = nuit && j.vivant && voitLoups && j.role === 'loup';
+    const dort = nuit && j.vivant && !enAction && !(voitLoups && estLoup(j.role));
+    const yeuxLoup = nuit && j.vivant && voitLoups && estLoup(j.role);
     el.classList.toggle('mort', !j.vivant); el.classList.toggle('absent', !j.connecte); el.classList.toggle('moi', estMoi);
     el.classList.toggle('ciblable', ciblable); el.classList.toggle('choisi', choisi);
     if (!place) { el.style.left = pos[i].x + '%'; el.style.top = pos[i].y + '%'; el.style.zIndex = String(Math.round(pos[i].y * 10)); el.style.setProperty('--taille', taille + 'px'); }
@@ -734,7 +735,7 @@ function majTable(racine = $('#table'), vue = E.vue) {
       (E.parlent.has(j.id) && j.vivant ? ' parle' : '') + (j.vote ? ' vise' : '') + (exp.length ? ' ' + exp.join(' ') : '');
     const votes = comptes[j.id] || [], loups = loupsChoix[j.id] || [];
     el.title = votes.length ? 'Votes : ' + votes.join(', ') : loups.length ? 'Choisi par : ' + loups.join(', ') : j.nom;
-    const pastilles = `${role ? `<span class="pastille role-${role}" title="${h(E.roles[role]?.nom || '')}">${art.sigil(role)}</span>` : ''}${j.muet ? `<span class="pastille" title="Rendu muet par l'hôte">${art.icone('microOff')}</span>` : ''}${p.amoureux?.includes(j.id) && !masque() ? `<span class="pastille amoureux" title="Amoureux">${art.icone('coeur')}</span>` : ''}${p.idiots?.includes(j.id) ? `<span class="pastille" title="Ne vote plus">${art.icone('croix')}</span>` : ''}`;
+    const pastilles = `${role ? `<span class="pastille role-${role}" title="${h(E.roles[role]?.nom || '')}">${art.sigil(role)}</span>` : ''}${j.muet ? `<span class="pastille" title="Rendu muet par l'hôte">${art.icone('microOff')}</span>` : ''}${p.amoureux?.includes(j.id) && !masque() ? `<span class="pastille amoureux" title="Amoureux">${art.icone('coeur')}</span>` : ''}${p.idiots?.includes(j.id) ? `<span class="pastille" title="Ne vote plus">${art.icone('croix')}</span>` : ''}${j.envoute && !masque() ? `<span class="pastille envoute" title="Envoûté par la flûte">${art.sigil('flute')}</span>` : ''}`;
     if ($('.pastilles', el).innerHTML !== pastilles) $('.pastilles', el).innerHTML = pastilles;
     const jetons = `${votes.length ? `<span class="compte">${votes.length}</span>` : ''}${loups.length ? `<span class="compte loup">${loups.length}</span>` : ''}`;
     if ($('.jetons', el).dataset.v !== jetons) { $('.jetons', el).innerHTML = jetons; $('.jetons', el).dataset.v = jetons; }
@@ -811,6 +812,9 @@ function majConsigne() {
   else if (a?.type === 'tirer') html = `<div class="texte">Ta dernière balle : choisis ta cible</div>`;
   else if (a?.type === 'unir') html = `<div><div class="texte">${a.choixMultiples?.length ? `Tu as choisi ${h(nom(a.choixMultiples[0]))}, choisis son amoureux` : 'Choisis deux joueurs qui tomberont amoureux'}</div><div class="detail">Tu peux te choisir toi-même. Clique à nouveau pour annuler.</div></div>`;
   else if (a?.type === 'proteger') html = `<div><div class="texte">Choisis le joueur à protéger cette nuit</div><div class="detail">Pas deux nuits de suite la même personne.</div></div>`;
+  else if (a?.type === 'infecter') html = `<div><div class="texte">Infecter ${h(nom(a.cibles[0]))} ? Il deviendra loup-garou au lieu de mourir</div><div class="detail">Tu ne peux le faire qu'une fois dans la partie.</div></div><button class="btn mini clair" data-a="passer">Le laisser mourir</button>`;
+  else if (a?.type === 'charmer') html = `<div><div class="texte">${a.choixMultiples?.length ? `Tu as choisi ${h(nom(a.choixMultiples[0]))}, choisis le second` : 'Choisis deux joueurs à envoûter'}</div><div class="detail">Tu gagnes quand tous les survivants sont envoûtés.</div></div>`;
+  else if (a?.type === 'voler') html = `<div><div class="texte">Vole la carte d'un joueur : tu prendras son rôle</div><div class="detail">Il deviendra simple villageois. Tu peux aussi garder ta carte.</div></div><button class="btn mini clair" data-a="passer">Garder ma carte</button>`;
   else if (a?.type === 'marquer') html = `<div><div class="texte">Désigne un suspect : il aura 2 voix contre lui demain</div></div><button class="btn mini clair" data-a="passer">Personne</button>`;
   else if (p.phase === 'nuit' && p.etape === 'loups' && moi.role === 'petitefille' && moi.vivant) html = `<div class="texte">${art.icone('petitefille')} Tu espionnes la meute : leur chat s'affiche dans l'onglet Meute</div>`;
   else if (a?.type === 'sorciere') {
@@ -860,7 +864,7 @@ function majCote() {
   if (!$('#fil')) return;
   const { partie: p, moi } = E.vue;
   const msgs = p.messages;
-  const canaux = ['village', ...['loups', 'morts'].filter(c => msgs.some(m => m.canal === c) || (c === 'loups' && moi.role === 'loup' && enJeu()) || (c === 'morts' && !moi.vivant && enJeu()))]
+  const canaux = ['village', ...['loups', 'morts'].filter(c => msgs.some(m => m.canal === c) || (c === 'loups' && estLoup(moi.role) && enJeu()) || (c === 'morts' && !moi.vivant && enJeu()))]
     .filter(c => !(masque() && c === 'loups' && moi.vivant));
   if (!canaux.includes(E.onglet)) E.onglet = 'village';
   const dernier = (c) => msgs.filter(m => m.canal === c).at(-1)?.id || 0;
@@ -988,7 +992,7 @@ function majRassemblement() {
   if (focus?.id === 'mdp' || focus?.classList?.contains('saisie-duree')) return; // ne pas interrompre une saisie
   if (E.maintien) return; // un bouton + / − est maintenu : on ne redessine pas
   const lien = `${location.origin}/join/${p.lien || ''}`;
-  const roles = ['loup', 'voyante', 'sorciere', 'chasseur', 'salvateur', 'cupidon', 'petitefille', 'corbeau', 'ancien', 'idiot'];
+  const roles = ['loup', 'voyante', 'sorciere', 'chasseur', 'salvateur', 'cupidon', 'petitefille', 'corbeau', 'ancien', 'idiot', 'voleur', 'loupnoir', 'flute'];
   const nbRoles = roles.reduce((s, x) => s + (r.composition[x] || 0), 0);
   const places = Math.max(5, p.joueurs.length);
   const nbVillageois = Math.max(0, places - nbRoles);
@@ -1179,7 +1183,7 @@ function surAnnonce({ cle, texte, audio }) {
   sousTitre(texte, cle);
   if (cle === 'loups') setTimeout(() => sons.effets.hurlement(), 600);
 }
-const CARTES_ANNONCE = { voyante: 'voyante', loups: 'loup', sorciere: 'sorciere', chasseur: 'chasseur', cupidon: 'cupidon', salvateur: 'salvateur', corbeau: 'corbeau', distribution: 'dos' };
+const CARTES_ANNONCE = { voyante: 'voyante', loups: 'loup', sorciere: 'sorciere', chasseur: 'chasseur', cupidon: 'cupidon', salvateur: 'salvateur', corbeau: 'corbeau', voleur: 'voleur', loupnoir: 'loupnoir', flute: 'flute', distribution: 'dos' };
 const ICONES_ANNONCE = { nuit: 'lune', jour: 'soleil', debat: 'soleil', vote: 'vote', verdict: 'vote' };
 let minuteurAnnonce = null;
 function sousTitre(t, cle = '') {
@@ -1242,7 +1246,7 @@ function montrerRevelation(manuel) {
     <div class="carte-3d"><div class="interieur" ${manuel && !cache ? 'style="animation:none;transform:rotateY(180deg)"' : ''}><div class="dos">${art.dosCarte()}</div><div class="face">${cache ? '' : art.carteRole(role, def.nom, def.camp)}</div></div></div>
     ${cache ? `<h2 style="animation:none">Rôle masqué</h2><p style="animation:none">Mode streamer : ton rôle s'affiche sur ton écran privé.</p><button class="btn" data-a="tel">${art.icone('tel')} Ouvrir l'écran privé</button>`
     : `<h2 ${manuel ? 'style="animation:none"' : ''}>${h(def.nom)}</h2><p ${manuel ? 'style="animation:none"' : ''}>${h(def.pouvoir)}</p><p class="petit" style="color:var(--verre-3)">${h(def.victoire)}</p>
-       ${role === 'loup' ? `<p class="italique" style="color:var(--braise-2)">${h(E.vue.partie.joueurs.filter(j => j.role === 'loup' && j.id !== E.moi.id).map(j => j.nom).join(', ') || 'Tu chasses seul.')}${E.vue.partie.joueurs.filter(j => j.role === 'loup').length > 1 ? ' — ta meute' : ''}</p>` : ''}`}
+       ${estLoup(role) ? `<p class="italique" style="color:var(--braise-2)">${h(E.vue.partie.joueurs.filter(j => estLoup(j.role) && j.id !== E.moi.id).map(j => j.nom).join(', ') || 'Tu chasses seul.')}${E.vue.partie.joueurs.filter(j => estLoup(j.role)).length > 1 ? ' — ta meute' : ''}</p>` : ''}`}
   </div>`;
   document.body.append(d);
   const fermer = () => d.remove();
@@ -1257,12 +1261,12 @@ function montrerFin() {
   const camp = moi?.role ? E.roles[moi.role]?.camp : null;
   const gagnants = new Set(p.gagnants || p.joueurs.filter(j => E.roles[j.role]?.camp === p.vainqueur).map(j => j.id));
   const gagne = camp && gagnants.has(moi.id);
-  const amour = p.vainqueur === 'amoureux';
+  const amour = p.vainqueur === 'amoureux', flute = p.vainqueur === 'flute';
   const d = document.createElement('div'); d.className = 'ecran-noir fin-ecran';
   d.innerHTML = `<div class="fin">
-    <div class="emblème-fin">${art.carteRole(amour ? 'cupidon' : p.vainqueur === 'loups' ? 'loup' : 'villageois', '')}</div>
-    ${camp ? `<div class="resultat ${gagne ? 'victoire' : 'defaite'}">${gagne ? 'Victoire' : 'Défaite'}</div>` : `<div class="resultat victoire">${amour ? 'Les amoureux triomphent' : p.vainqueur === 'loups' ? 'La meute triomphe' : 'Le village est sauvé'}</div>`}
-    <div class="sous">${amour ? 'Les deux amoureux sont les derniers survivants.' : p.vainqueur === 'loups' ? 'Les loups-garous ont dévoré le village.' : 'Tous les loups ont été démasqués.'}</div>
+    <div class="emblème-fin">${art.carteRole(flute ? 'flute' : amour ? 'cupidon' : p.vainqueur === 'loups' ? 'loup' : 'villageois', '')}</div>
+    ${camp ? `<div class="resultat ${gagne ? 'victoire' : 'defaite'}">${gagne ? 'Victoire' : 'Défaite'}</div>` : `<div class="resultat victoire">${flute ? 'Le joueur de flûte triomphe' : amour ? 'Les amoureux triomphent' : p.vainqueur === 'loups' ? 'La meute triomphe' : 'Le village est sauvé'}</div>`}
+    <div class="sous">${flute ? 'Tout le village est envoûté par sa mélodie.' : amour ? 'Les deux amoureux sont les derniers survivants.' : p.vainqueur === 'loups' ? 'Les loups-garous ont dévoré le village.' : 'Tous les loups ont été démasqués.'}</div>
     <div class="equipe">${p.joueurs.map((j, i) => `<div class="qui ${gagnants.has(j.id) ? 'gagnant' : ''} ${j.vivant ? '' : 'mort'}" style="animation-delay:${i * 0.08}s"><span class="perso ${j.vivant ? (gagnants.has(j.id) ? 'exp-rire' : 'exp-triste') : 'mort'}">${perso(j.id, j.apparence)}</span><span>${h(j.nom)}${p.amoureux?.includes(j.id) ? ` <b class="coeur-fin">${art.icone('coeur')}</b>` : ''}</span><em>${h(E.roles[j.role]?.nom || '')}</em></div>`).join('')}</div>
     ${E.mode === 'obs' ? '' : `<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
       ${moi?.estHote ? '<button class="btn braise" data-f="rejouer">Rejouer avec les mêmes</button><button class="btn" data-f="renouveler">Nouveaux joueurs</button>' : ''}
@@ -1471,7 +1475,7 @@ function majPrive() {
   let titre = NOMS_PHASES[p.phase]?.[0] || ''; if (p.phase === 'nuit') titre = `Nuit ${p.tour} — ${ETAPES[p.etape] || 'Le village dort'}`;
   let action = '';
   if (a) {
-    const libelles = { voter: 'Vote contre…', voir: 'Découvre le rôle de…', mordre: 'Dévore…', tirer: 'Tire sur…', unir: 'Unis deux amoureux…', proteger: 'Protège…', marquer: 'Désigne un suspect…' };
+    const libelles = { voter: 'Vote contre…', voir: 'Découvre le rôle de…', mordre: 'Dévore…', tirer: 'Tire sur…', unir: 'Unis deux amoureux…', proteger: 'Protège…', marquer: 'Désigne un suspect…', voler: 'Vole la carte de…', infecter: 'Infecte…', charmer: 'Envoûte…' };
     const type = E.selection === 'poison' ? 'poison' : a.type;
     const liste = a.type !== 'sorciere' || E.selection === 'poison';
     action = `<div class="verre panneau"><h3>${a.type === 'sorciere' ? (a.victime ? `Les loups ont attaqué ${h(nom(a.victime))}` : "Personne n'a été attaqué") : libelles[a.type]}</h3>
@@ -1479,7 +1483,7 @@ function majPrive() {
       ${liste ? `<div class="cibles" style="margin-top:10px">${a.cibles.map(id => { const j = p.joueurs.find(x => x.id === id); return `<button class="cible ${a.choix === id || a.choixMultiples?.includes(id) ? 'choisi' : ''}" data-cible="${id}" style="--couleur-cible:${COULEURS_ACTION[type]}">${avatarHTML(j)}${h(j.nom)}</button>`; }).join('')}</div>` : ''}</div>`;
   }
   const role = moi.role ? E.roles[moi.role] : null;
-  const allies = moi.role === 'loup' ? p.joueurs.filter(j => j.role === 'loup' && j.id !== moi.id).map(j => j.nom) : [];
+  const allies = estLoup(moi.role) ? p.joueurs.filter(j => estLoup(j.role) && j.id !== moi.id).map(j => j.nom) : [];
   c.innerHTML = `${hudHTML(p, false)}
     ${action}
     ${role ? `<div class="carte-grande">${art.carteRole(moi.role, role.nom, role.camp)}</div>
