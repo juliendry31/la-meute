@@ -43,6 +43,8 @@ const E = {
   prefs: memo('prefs', { streamer: false, effets: 0.6, narrateur: 0.9, voixConteur: 'homme' }),
   onglet: 'village', lus: {}, finFermee: false, selection: null, mode: 'jeu',
 };
+// Téléphone : son du jeu coupé par défaut (une seule fois), pour ne pas couper le live regardé en même temps
+if (sons.TELEPHONE && !E.prefs.sonTelephone) { E.prefs.effets = 0; E.prefs.narrateur = 0; E.prefs.sonTelephone = 1; garder('prefs', E.prefs); }
 sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur, general: memo('voix', {}).general ?? 1, voixConteur: E.prefs.voixConteur || 'homme' });
 const sauverPrefs = () => { garder('prefs', E.prefs); sons.volumes({ effets: E.prefs.effets, narrateur: E.prefs.narrateur, voixConteur: E.prefs.voixConteur || 'homme' }); };
 document.addEventListener('pointerdown', () => sons.debloquer(), { once: true });
@@ -917,7 +919,8 @@ function majBasGauche() {
         <button class="btn-ico" id="b-quitter-voix" title="Quitter le vocal">${art.icone('porte')}</button></div>`;
     }
   }
-  if (p.reglages.vocal && moi.statut === 'joueur' && !E.vocalAuto && !v?.actif) { E.vocalAuto = true; setTimeout(rejoindreVocal, 400); }
+  // Téléphone : pas de vocal automatique (le micro couperait le son des autres applis, dont le live) ; on le rejoint avec le bouton micro
+  if (p.reglages.vocal && moi.statut === 'joueur' && !E.vocalAuto && !v?.actif && !sons.TELEPHONE) { E.vocalAuto = true; setTimeout(rejoindreVocal, 400); }
   majReactions();
   const pret = p.phase === 'lobby' && moi.statut === 'joueur' && !moi.estHote
     ? `<button class="btn ${p.joueurs.find(j => j.id === moi.id)?.pret ? 'mousse' : 'clair'} bouton-pret" id="b-pret">${art.icone('ok')} ${p.joueurs.find(j => j.id === moi.id)?.pret ? 'Prêt !' : 'Je suis prêt'}</button>` : '';
@@ -1381,7 +1384,10 @@ async function modaleReglages() {
       if (test) { test.stop(); test = null; bouton.innerHTML = `${art.icone('micro')} Tester (tu t'entends en retour)`; return; }
       try {
         const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: vr.entree ? { exact: vr.entree } : undefined, noiseSuppression: true, echoCancellation: true, autoGainControl: false } });
-        const c = new AudioContext(), an = c.createAnalyser(); const src = c.createMediaStreamSource(s); src.connect(an); const b = new Float32Array(512);
+        const c = new AudioContext(), an = c.createAnalyser(); const b = new Float32Array(512);
+        // Même traitement que dans le vocal (amplification + compresseur) : tu t'entends comme les autres t'entendent
+        const src = c.createMediaStreamSource(new MediaStream([Vocal.prototype.traiter.call({}, s)]));
+        src.connect(an);
         // Retour : tu entends ta propre voix (léger décalage pour éviter l'effet Larsen)
         const retard = c.createDelay(1); retard.delayTime.value = 0.18; const g = c.createGain(); g.gain.value = 0.9;
         src.connect(retard); retard.connect(g);

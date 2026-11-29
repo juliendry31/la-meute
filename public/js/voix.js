@@ -50,10 +50,29 @@ export class Vocal {
       deviceId: entree ? { exact: entree } : undefined,
       echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1, voiceIsolation: true,
     } });
-    this.piste = this.flux.getAudioTracks()[0];
+    this.piste = this.traiter(this.flux);
     this.analyser();
     for (const id of this.pcs.keys()) this.brancherEnvoi(id);
     this.majPiste();
+  }
+
+  // Voix plus forte et régulière : amplification fixe + compresseur (pas de montée progressive, pas de saturation)
+  traiter(flux) {
+    try {
+      this.ctxMicro?.close().catch(() => {});
+      const c = this.ctxMicro = new AudioContext();
+      const src = c.createMediaStreamSource(flux);
+      const ampli = c.createGain(); ampli.gain.value = 2.4;
+      const comp = c.createDynamicsCompressor();
+      comp.threshold.value = -26; comp.knee.value = 10; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.22;
+      const apres = c.createGain(); apres.gain.value = 1.6;
+      const limite = c.createDynamicsCompressor();
+      limite.threshold.value = -3; limite.knee.value = 0; limite.ratio.value = 20; limite.attack.value = 0.001; limite.release.value = 0.1;
+      const sortie = c.createMediaStreamDestination();
+      src.connect(ampli); ampli.connect(comp); comp.connect(apres); apres.connect(limite); limite.connect(sortie);
+      if (c.state === 'suspended') c.resume().catch(() => {});
+      return sortie.stream.getAudioTracks()[0];
+    } catch { return flux.getAudioTracks()[0]; }
   }
 
   async rejoindre() {
@@ -75,6 +94,7 @@ export class Vocal {
     if (!remplace) this.socket.emit('voix:quitter', {});
     for (const id of [...this.pcs.keys()]) this.fermer(id);
     this.flux?.getTracks().forEach(t => t.stop());
+    this.ctxMicro?.close().catch(() => {}); this.ctxMicro = null;
     this.flux = null; this.piste = null; this.actif = false;
     clearInterval(this._boucle); this.ctx?.close().catch(() => {}); this.ctx = null;
     this.onChange?.();

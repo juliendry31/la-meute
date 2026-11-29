@@ -2,10 +2,18 @@
 // Le narrateur joue /audio/narrateur/<cle>.mp3 s'il existe, sinon la synthèse vocale du navigateur.
 
 let ctx = null;
+// Téléphone : le son du jeu ne doit jamais couper le son des autres applis (live Twitch regardé en même temps)
+export const TELEPHONE = matchMedia('(pointer: coarse)').matches && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+// iPhone / Safari : session audio « ambiance » = le son du jeu se mélange aux autres applis au lieu de les mettre en pause
+try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
 const reglages = { effets: 0.6, narrateur: 0.9, general: 1, voixConteur: 'homme' };
 const NIVEAU = 0.45; // les enregistrements sont normalisés fort : on les baisse globalement
 let maitre = null;
-export function volumes(v) { Object.assign(reglages, v); majMaitre(); }
+export function volumes(v) {
+  const avant = muet(); Object.assign(reglages, v); majMaitre();
+  if (avant && !muet() && ambianceVoulue) { const m = ambianceVoulue; ambianceActuelle = undefined; ambiance(m); } // son remis : l'ambiance repart
+}
+const muet = () => reglages.effets * reglages.general <= 0;
 function majMaitre() { if (maitre) maitre.gain.setTargetAtTime(reglages.effets * reglages.general * NIVEAU, ctx.currentTime, 0.03); }
 function ac() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -83,7 +91,10 @@ async function fondu(nom, cible) {
   p.g.gain.setValueAtTime(p.g.gain.value, t);
   p.g.gain.linearRampToValueAtTime(cible, t + 2.5);
 }
+let ambianceVoulue = null;
 export function ambiance(mode) {
+  ambianceVoulue = mode;
+  if (muet() && !ctx) return; // son coupé : on ne touche pas du tout au son du téléphone
   if (mode === ambianceActuelle) return;
   ambianceActuelle = mode;
   clearTimeout(minuteurHibou);
@@ -118,10 +129,20 @@ export function narrer(cle, texte) {
     speechSynthesis.speak(u);
   };
   const cleVoix = (reglages.voixConteur === 'femme' ? 'femme/' : 'homme/') + cle;
-  if (fichiersManquants.has(cleVoix)) return parler();
-  const a = new Audio(`/audio/narrateur/${reglages.voixConteur === 'femme' ? 'femme' : 'homme'}/${cle}.mp3`);
-  a.volume = Math.min(1, reglages.narrateur * reglages.general);
-  a.onerror = () => { fichiersManquants.add(cleVoix); parler(); };
-  E_actuel = a;
-  a.play().catch(() => { fichiersManquants.add(cleVoix); parler(); });
+  if (fichiersManquants.has(cleVoix)) return TELEPHONE ? null : parler();
+  // Lu par le même circuit que les bruitages (pas de lecteur audio) : sur téléphone, ça ne met pas le live en pause
+  const jeton = {}; E_actuel = { pause: () => { jeton.stop?.(); } };
+  (async () => {
+    try {
+      const c = ac();
+      const r = await fetch(`/audio/narrateur/${cleVoix}.mp3`); if (!r.ok) throw new Error();
+      const buf = await c.decodeAudioData(await r.arrayBuffer());
+      if (E_actuel?.pause && jeton.annule) return;
+      const s = c.createBufferSource(), g = c.createGain();
+      s.buffer = buf; g.gain.value = Math.min(1, reglages.narrateur * reglages.general);
+      s.connect(g); g.connect(c.destination); s.start();
+      jeton.stop = () => { try { s.stop(); } catch {} };
+    } catch { fichiersManquants.add(cleVoix); if (!TELEPHONE) parler(); }
+  })();
+  E_actuel.pause = () => { jeton.annule = true; jeton.stop?.(); };
 }
