@@ -636,3 +636,4 @@ body.obs.transparent .obs-racine .feu-centre { display: none; }
 .reactions { flex-shrink: 0; padding-bottom: 6px; }
 .reactions button { max-width: 44px; }
 .explication-streamer { margin: 0; font-size: 12.5px; line-height: 1.45; opacity: .75; }
+.btn-ico.sortie { display: grid; place-items: center; text-decoration: none; color: inherit; } .btn-ico.sortie:hover { background: rgba(255,77,94,.35); }
