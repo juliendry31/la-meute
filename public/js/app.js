@@ -3,6 +3,7 @@ import * as sons from './sons.js';
 import { Vocal, peripheriques } from './voix.js';
 import { perso, tete } from './perso.js';
 import { ouvrirGarderobe, apparenceLocale, oublierApparenceLocale } from './editeur-perso.js';
+import { logoDiscord, logoGoogle } from './marques.js';
 
 // ================= Utilitaires =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -36,7 +37,7 @@ function avatarHTML(j, cls = '') {
 
 // ================= État global =================
 const E = {
-  moi: null, discordDispo: false, roles: {}, socket: null, vue: null, publique: null,
+  moi: null, discordDispo: false, googleDispo: false, roles: {}, succes: [], mesSucces: [], socket: null, vue: null, publique: null,
   vocal: null, parlent: new Set(), code: null, decalage: 0, debutPhase: { cle: '', t: 0 },
   prefs: memo('prefs', { streamer: false, effets: 0.6, narrateur: 0.9, voixConteur: 'homme' }),
   onglet: 'village', lus: {}, finFermee: false, selection: null, mode: 'jeu',
@@ -60,7 +61,8 @@ document.addEventListener('click', (e) => {
 
 async function chargerMoi() {
   const r = await api('/api/moi');
-  E.moi = r.utilisateur; E.discordDispo = r.discordDispo; E.roles = r.roles; E.stats = r.stats;
+  E.moi = r.utilisateur; E.discordDispo = r.discordDispo; E.googleDispo = r.googleDispo; E.roles = r.roles; E.stats = r.stats; E.succes = r.succes || [];
+  E.mesSucces = r.mesSucces || E.mesSucces;
   // Personnage composé sur l'accueil avant d'avoir un compte : on l'enregistre maintenant
   const locale = apparenceLocale();
   if (E.moi && locale) {
@@ -89,6 +91,7 @@ function connecterSocket() {
   s.on('annonce', surAnnonce);
   s.on('animation', surAnimation);
   s.on('reaction', (r) => jouerReaction(r));
+  s.on('progression', surProgression);
   s.on('voix:parle', ({ id, actif }) => { actif ? E.parlent.add(id) : E.parlent.delete(id); majParole(id); });
   s.on('expulse', () => { toast("L'hôte t'a retiré de la partie.", true); quitterPartieLocale(); aller('/'); });
   s.on('connect', async () => {
@@ -106,23 +109,137 @@ async function route() {
   const p = location.pathname;
   const params = new URLSearchParams(location.search);
   if (params.get('erreur')) {
-    toast(params.get('erreur') === 'discord-non-configure' ? "La connexion Discord n'est pas encore configurée sur ce serveur." : 'La connexion avec Discord a échoué. Réessaie.', true);
+    const err = params.get('erreur');
+    toast({ 'discord-non-configure': "La connexion Discord n'est pas encore configurée sur ce serveur.", 'google-non-configure': "La connexion Google n'est pas encore configurée sur ce serveur.",
+      google: 'La connexion avec Google a échoué. Réessaie.' }[err] || 'La connexion avec Discord a échoué. Réessaie.', true);
     history.replaceState({}, '', p);
   }
   let m;
   if ((m = p.match(/^\/obs\/([A-Z0-9]+)/i))) return pageObs(m[1].toUpperCase(), params);
   if ((m = p.match(/^\/prive\/([A-Z0-9]+)/i))) return pagePrive(m[1].toUpperCase(), params.get('t'));
   if (!document.querySelector('#fond .decor')) $('#fond').innerHTML = art.scene();
-  if (!E.moi) await chargerMoi().catch(() => {});
+  // Hors d'une partie, on recharge le compte (niveau, stats) à chaque page : ça sert aussi de signal de présence.
+  if (!E.moi || !/^\/(partie|join)\//.test(p)) await chargerMoi().catch(() => {});
   if (E.moi && !E.socket) connecterSocket();
   if ((m = p.match(/^\/join\/([A-Z0-9]+)/i))) return E.moi ? rejoindreParLien(m[1].toUpperCase()) : pageAccueil({ lien: m[1].toUpperCase() });
   if ((m = p.match(/^\/partie\/([A-Z0-9]+)/i))) return E.moi ? entrerPartie(m[1].toUpperCase()) : pageAccueil({ code: m[1].toUpperCase() });
   if (E.code && !p.startsWith('/partie')) quitterPartieLocale(true);
   if (p === '/classement') return pageClassement();
+  if ((m = p.match(/^\/profil(?:\/([A-Za-z0-9_-]+))?\/?$/))) return m[1] ? pageProfil(m[1]) : E.moi ? pageProfil(E.moi.id) : pageAccueil({});
   return E.moi ? pageLobby() : pageAccueil({});
 }
 
-// ================= Accueil / connexion =================
+// ================= Petits éléments : niveau, logo Discord, temps =================
+const badgeNiveau = (n, cls = '') => n ? `<b class="niv ${cls}" title="Niveau ${n}">${n}</b>` : '';
+const estDiscord = (j) => j?.fournisseur === 'discord' || !!j?.discord;
+const marqueDiscord = (j) => estDiscord(j) ? `<i class="marque-discord" title="Connecté avec Discord">${logoDiscord()}</i>` : '';
+const pourcent = (a, b) => b ? Math.round(100 * a / b) : 0;
+function barreXp(st, cls = '') {
+  const p = Math.max(3, pourcent(st?.xpNiveau || 0, st?.xpSuivant || 60));
+  return `<div class="barre-xp ${cls}" title="${st?.xpNiveau || 0} / ${st?.xpSuivant || 60} XP"><i style="width:${p}%"></i></div>`;
+}
+function depuis(t) {
+  const s = Math.max(1, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return "à l'instant";
+  const m = Math.round(s / 60); if (m < 60) return `il y a ${m} min`;
+  const hh = Math.round(m / 60); if (hh < 24) return `il y a ${hh} h`;
+  const j = Math.round(hh / 24); return j === 1 ? 'hier' : `il y a ${j} jours`;
+}
+const NOMS_CAMPS = { village: 'Village', loups: 'Loups-Garous', amoureux: 'Amoureux' };
+const masquerEmail = (e) => e.replace(/^(.)[^@]*(@.*)$/, '$1•••$2');
+const succesDef = (cle) => (E.succes || []).find(s => s.cle === cle) || { nom: cle, description: '', icone: 'trophee' };
+const icoSucces = (s) => art.sigil(s.icone) || art.icone(s.icone) || art.icone('trophee');
+
+// ================= Connexion : Discord, Google, e-mail, invité =================
+function blocConnexion({ resume = null, invite = true, titre = 'Entrer au village' } = {}) {
+  return `<div class="carte-connexion verre">
+    <h2>${h(titre)}</h2>
+    <p class="sous-connexion">${invite ? 'Un compte garde ton niveau, tes succès et tes statistiques.' : 'Ta progression actuelle sera gardée sur ton nouveau compte.'}</p>
+    <div class="boutons-auth">
+      ${E.discordDispo ? `<button type="button" class="btn discord plein" data-auth="discord">${logoDiscord('', true)} Continuer avec Discord</button>` : ''}
+      ${E.googleDispo ? `<button type="button" class="btn google plein" data-auth="google">${logoGoogle()} Continuer avec Google</button>` : ''}
+      <button type="button" class="btn clair plein" data-auth="email" aria-expanded="false">${ICONE_EMAIL} Avec mon e-mail</button>
+    </div>
+    <form class="form-email" id="f-email" hidden novalidate>
+      <div class="segment onglets-email"><button type="button" data-m="inscription" class="actif">Créer un compte</button><button type="button" data-m="connexion">J'ai déjà un compte</button></div>
+      <label class="champ" data-seul="inscription"><span>Pseudo</span><input type="text" name="pseudo" maxlength="20" placeholder="Ton nom au village" autocomplete="nickname"></label>
+      <label class="champ"><span>Adresse e-mail</span><input type="email" name="email" maxlength="250" placeholder="nom@exemple.fr" autocomplete="email"></label>
+      <label class="champ"><span>Mot de passe</span><input type="password" name="mdp" maxlength="200" placeholder="8 caractères minimum" autocomplete="new-password"></label>
+      <p class="erreur-form" hidden></p>
+      <button class="btn braise plein" type="submit">Créer mon compte</button>
+    </form>
+    ${invite ? `<div class="ou">ou</div>
+    <form id="f-invite" class="form-invite">
+      <label class="champ"><span>Jouer en invité, sans compte</span>
+        <div class="ligne-invite"><input type="text" id="pseudo" maxlength="20" placeholder="Ton pseudo" autocomplete="nickname" required>
+        <button class="btn braise" type="submit">${resume ? 'Rejoindre' : 'Jouer'}</button></div></label>
+    </form>` : ''}
+  </div>`;
+}
+const ICONE_PERSO = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.6 3h6.8l.4 1.2c.3.9 1.2 1.5 2.2 1.5h.3l3.3 2.6-2.3 3.4-1.8-1.1V21H6.5V10.6l-1.8 1.1-2.3-3.4 3.3-2.6H6c1 0 1.9-.6 2.2-1.5L8.6 3Zm1.5 2c-.6 1.5-2 2.6-3.6 2.7l-1.4 1.1.6.9 2.8-1.7V19h7V8l2.8 1.7.6-.9-1.4-1.1c-1.6-.1-3-1.2-3.6-2.7h-3.8Z"/></svg>';
+const ICONE_EMAIL = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm1 2.4V17h16V7.4l-7.4 5.2a1 1 0 0 1-1.2 0L4 7.4ZM5.8 7l6.2 4.4L18.2 7H5.8Z"/></svg>';
+
+/** Branche les boutons d'un bloc de connexion. `apres` est appelé une fois connecté. */
+function brancherConnexion(racine, apres) {
+  const form = $('#f-email', racine);
+  let mode = 'inscription';
+  const majMode = () => {
+    $$('[data-m]', form).forEach(b => b.classList.toggle('actif', b.dataset.m === mode));
+    $$('[data-seul]', form).forEach(el => el.hidden = el.dataset.seul !== mode);
+    $('[name=mdp]', form).autocomplete = mode === 'connexion' ? 'current-password' : 'new-password';
+    $('button[type=submit]', form).textContent = mode === 'connexion' ? 'Se connecter' : 'Créer mon compte';
+    $('.erreur-form', form).hidden = true;
+  };
+  racine.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-auth]'); if (!b) return;
+    const suite = encodeURIComponent(location.pathname);
+    if (b.dataset.auth === 'discord') location.href = '/auth/discord?suite=' + suite;
+    if (b.dataset.auth === 'google') location.href = '/auth/google?suite=' + suite;
+    if (b.dataset.auth === 'email') {
+      form.hidden = !form.hidden; b.setAttribute('aria-expanded', String(!form.hidden)); b.classList.toggle('ouvert', !form.hidden);
+      if (!form.hidden) { const p = $('[name=pseudo]', form); if (!p.value) p.value = E.moi?.nom || $('#pseudo', racine)?.value || ''; (mode === 'inscription' && !p.value ? p : $('[name=email]', form)).focus(); }
+    }
+  });
+  form.addEventListener('click', (e) => { const m = e.target.closest('[data-m]')?.dataset.m; if (m) { mode = m; majMode(); } });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    const err = $('.erreur-form', form);
+    const montrer = (t) => { err.textContent = t; err.hidden = false; };
+    if (mode === 'inscription' && String(d.pseudo).trim().length < 2) return montrer('Choisis un pseudo (2 caractères minimum).');
+    if (!/^\S+@\S+\.\S+$/.test(String(d.email).trim())) return montrer('Entre une adresse e-mail valide.');
+    if (mode === 'inscription' && String(d.mdp).length < 8) return montrer('Ton mot de passe doit faire au moins 8 caractères.');
+    const bouton = $('button[type=submit]', form); bouton.disabled = true;
+    try {
+      const r = await api(mode === 'inscription' ? '/api/inscription' : '/api/connexion', mode === 'inscription' ? d : { email: d.email, mdp: d.mdp });
+      E.moi = r.utilisateur; await chargerMoi().catch(() => {}); connecterSocket();
+      toast(mode === 'inscription' ? `Bienvenue au village, ${E.moi.nom} !` : `Bon retour, ${E.moi.nom} !`);
+      apres();
+    } catch (x) { montrer(x.message); } finally { bouton.disabled = false; }
+  });
+  majMode();
+  $('#f-invite', racine)?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pseudo = $('#pseudo', racine).value.trim();
+    try {
+      const r = await api('/api/invite', { pseudo });
+      garder('dernier', { pseudo });
+      E.moi = r.utilisateur; await chargerMoi().catch(() => {}); connecterSocket(); apres();
+    } catch (err) { toast(err.message, true); }
+  });
+  if ($('#pseudo', racine)) $('#pseudo', racine).value = memo('dernier', { pseudo: '' }).pseudo || '';
+}
+
+function modaleCompte() {
+  const f = document.createElement('div'); f.className = 'modale-fond';
+  f.innerHTML = `<div class="modale modale-compte">${blocConnexion({ invite: false, titre: 'Créer mon compte' })}</div>`;
+  document.body.append(f);
+  f.addEventListener('click', (e) => { if (e.target === f) f.remove(); });
+  brancherConnexion(f, () => { f.remove(); route(); });
+  $('[data-auth=email]', f).click();
+}
+
+// ================= Accueil (non connecté) =================
 async function pageAccueil({ lien, code }) {
   document.body.className = 'nuit';
   let resume = null;
@@ -130,123 +247,285 @@ async function pageAccueil({ lien, code }) {
     if (lien) resume = (await api('/api/invitation/' + lien)).resume;
     else if (code) resume = (await api('/api/partie/' + code)).resume;
   } catch (e) { if (lien || code) toast(e.message, true); }
-  app.innerHTML = `<div class="voile"></div><section class="ecran accueil"><div class="accueil-colonne">
-    ${art.logo('geant')}
-    <p class="accroche">Une nuit de plus. Un loup de plus parmi vous.</p>
-    <div class="defile-persos">${['Ambre', 'Basile', 'Céleste', 'Dorian', 'Elise'].map((n, i) => `<div class="perso ${i === 2 ? 'exp-coucou centre' : ''}">${i === 2 && apparenceLocale() ? perso('moi', apparenceLocale()) : perso('accueil-' + n)}</div>`).join('')}</div>
-    ${resume ? `<div class="invitation-bandeau verre">${avatarHTML({ nom: resume.hote, avatar: resume.avatarHote, id: resume.hote })}
-      <div><div class="petit">Tu es invité à rejoindre</div><div class="titre" style="font-size:22px">${h(resume.nom)}</div>
-      <div class="petit">${resume.joueurs}/${resume.max} joueurs${resume.vocal ? ' · vocal' : ''}</div></div></div>` : ''}
-    <div class="carte-connexion verre">
-      <h2 style="text-align:center">Entrer au village</h2>
-      ${E.discordDispo ? `<div style="margin-top:16px"><button class="btn discord plein grand" id="b-discord">${art.icone('discord')} Continuer avec Discord</button></div>
-        <div class="ou">ou</div>` : '<div style="height:16px"></div>'}
-      <form id="f-invite">
-        <label class="champ"><span>Jouer en invité</span><input type="text" id="pseudo" maxlength="20" placeholder="Ton pseudo" autocomplete="nickname" required></label>
-        <button class="btn braise plein grand" type="submit">${resume ? 'Rejoindre la partie' : 'Entrer'}</button>
-      </form>
-      <button class="btn clair plein b-mon-perso" type="button" id="b-mon-perso" style="margin-top:10px">Mon personnage</button>
+  app.innerHTML = `<div class="voile"></div><section class="ecran accueil"><div class="accueil-grille">
+    <div class="accueil-heros">
+      ${art.logo('geant')}
+      <p class="accroche">Loups-Garous en ligne, en vocal, entre amis ou avec la communauté.</p>
+      <div class="defile-persos">${['Ambre', 'Basile', 'Céleste', 'Dorian', 'Elise'].map((n, i) => `<div class="perso ${i === 2 ? 'exp-coucou centre' : ''}">${i === 2 && apparenceLocale() ? perso('moi', apparenceLocale()) : perso('accueil-' + n)}</div>`).join('')}</div>
+      <button class="btn clair b-mon-perso" type="button" id="b-mon-perso">${ICONE_PERSO} Créer mon personnage</button>
+      <div class="pouls-village verre fonce" id="pouls"><span><i class="point-vert"></i><b id="a-ligne">–</b> <span id="a-ligne-t">joueurs en ligne</span></span><span><b id="a-cours">–</b> <span id="a-cours-t">parties en cours</span></span><span class="tetes-pouls" id="a-tetes"></span></div>
+    </div>
+    <div class="accueil-connexion">
+      ${resume ? `<div class="invitation-bandeau verre">${avatarHTML({ id: resume.idHote || resume.hote })}
+        <div><div class="petit">Tu es invité à rejoindre</div><div class="titre" style="font-size:22px">${h(resume.nom)}</div>
+        <div class="petit">${resume.joueurs}/${resume.max} joueurs${resume.vocal ? ' · vocal' : ''}</div></div></div>` : ''}
+      ${blocConnexion({ resume })}
     </div>
   </div></section>`;
-  $('#pseudo').value = memo('dernier', { pseudo: '' }).pseudo || '';
-  $('#b-discord')?.addEventListener('click', () => { location.href = '/auth/discord?suite=' + encodeURIComponent(location.pathname); });
+  brancherConnexion(app, () => route());
   $('#b-mon-perso').addEventListener('click', () => ouvrirGarderobe());
-  $('#f-invite').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const pseudo = $('#pseudo').value.trim();
-    try {
-      const r = await api('/api/invite', { pseudo, apparence: apparenceLocale() || undefined });
-      garder('dernier', { pseudo }); oublierApparenceLocale();
-      E.moi = r.utilisateur; connecterSocket(); route();
-    } catch (err) { toast(err.message, true); }
-  });
+  api('/api/communaute').then(r => {
+    if (!$('#pouls')) return;
+    $('#a-ligne').textContent = r.nbEnLigne; $('#a-cours').textContent = r.enCours;
+    $('#a-ligne-t').textContent = r.nbEnLigne > 1 ? 'joueurs en ligne' : 'joueur en ligne'; $('#a-cours-t').textContent = r.enCours > 1 ? 'parties en cours' : 'partie en cours';
+    $('#a-tetes').innerHTML = r.enLigne.slice(0, 6).map(u => `<span class="avatar" title="${h(u.nom)}">${tete(u.id, u.apparence)}</span>`).join('');
+  }).catch(() => {});
 }
 
+// ================= En-tête (connecté) =================
 function entete() {
-  const u = E.moi;
-  return `<header class="entete">${art.logo()}
-    <div style="display:flex;gap:10px;align-items:center">
-      <a href="/classement" data-lien class="btn mini clair">Classement</a>
-      <button class="btn mini clair b-mon-perso" id="b-mon-perso" type="button">Mon personnage</button>
-      <button class="profil-chip verre fonce" id="b-profil">${avatarHTML(u, 'avatar-moi')}<span><span class="nom">${h(u.nom)}</span><br>
-        ${u.type === 'discord' ? `<span class="badge-discord">${art.icone('discord')} Discord</span>` : '<span class="badge-invite">Invité</span>'}</span></button>
+  const u = E.moi; const st = E.stats || {};
+  return `<header class="entete">
+    <a href="/" data-lien class="lien-logo">${art.logo()}</a>
+    <nav class="nav-entete">
+      <a href="/" data-lien class="btn mini clair ${location.pathname === '/' ? 'actif' : ''}">Accueil</a>
+      <a href="/classement" data-lien class="btn mini clair ${location.pathname === '/classement' ? 'actif' : ''}">${art.icone('trophee')} Classement</a>
+    </nav>
+    <div class="moi-entete">
+      <a href="/profil/${encodeURIComponent(u.id)}" data-lien class="profil-chip verre fonce" id="b-profil" title="Voir mon profil">
+        <span class="avatar">${tete(u.id, u.apparence)}</span>
+        <span class="infos"><span class="nom">${h(u.nom)}${marqueDiscord(u)}</span>
+          <span class="ligne-niv">${badgeNiveau(st.niveau || 1)}${barreXp(st, 'mini')}</span></span>
+      </a>
+      <button class="btn mini clair" id="b-perso" type="button" title="Changer l'apparence de mon personnage">${ICONE_PERSO}<span class="lbl">Mon personnage</span></button>
+      <button class="btn-ico" id="b-reglages" type="button" title="Réglages">${art.icone('roue')}</button>
     </div></header>`;
 }
-function brancherEntete() { $('#b-profil')?.addEventListener('click', () => modaleReglages()); $('#b-mon-perso')?.addEventListener('click', () => ouvrirGarderobe()); }
+function brancherEntete() {
+  $('#b-reglages')?.addEventListener('click', () => modaleReglages());
+  $('#b-perso')?.addEventListener('click', () => ouvrirGarderobe());
+}
 
-// ================= Lobby =================
+// ================= Accueil (connecté) =================
 let minuterieLobby = null;
 async function pageLobby() {
   document.body.className = 'nuit';
   clearInterval(minuterieLobby);
   const filtre = memo('filtre', { v: 'toutes' }).v;
+  const u = E.moi, st = E.stats || { parties: 0, victoires: 0, niveau: 1, xpNiveau: 0, xpSuivant: 60 };
+  const heure = new Date().getHours();
+  const salut = heure >= 18 || heure < 5 ? 'Bonsoir' : 'Bonjour';
+  // Prochain succès à débloquer : un petit objectif pour la prochaine partie
+  const prochain = (E.succes || []).find(s => !(E.mesSucces || []).includes(s.cle));
   app.innerHTML = `<div class="voile"></div><section class="ecran">${entete()}
+  ${u.fournisseur === 'invite' ? `<div class="bandeau-invite verre fonce"><span>${art.icone('cadenas')}<span><b>Tu joues en invité.</b> Crée un compte pour garder ton niveau et tes succès sur tous tes appareils.</span></span>
+    <span class="actions-bandeau">${E.discordDispo ? `<a class="btn mini discord" href="/auth/discord?suite=/">${logoDiscord('', true)} Discord</a>` : ''}${E.googleDispo ? `<a class="btn mini google" href="/auth/google?suite=/">${logoGoogle()} Google</a>` : ''}<button class="btn mini clair" id="b-compte">${ICONE_EMAIL} E-mail</button></span></div>` : ''}
   <div class="lobby">
-    <div style="display:grid;gap:22px;align-content:start">
-      <form class="panneau verre" id="f-creer">
-        <h2>Créer une partie</h2>
+    <div class="colonne">
+      <div class="carte-moi verre">
+        <div class="perso-moi">${perso(u.id, u.apparence)}</div>
+        <div class="infos-moi">
+          <div class="petit">${salut},</div>
+          <div class="nom-moi">${h(u.nom)}${marqueDiscord(u)}</div>
+          <div class="ligne-niv grand">${badgeNiveau(st.niveau, 'grand')}<div class="xp-texte"><b>Niveau ${st.niveau}</b><small>${st.xpNiveau} / ${st.xpSuivant} XP</small></div></div>
+          ${barreXp(st)}
+          <div class="chiffres-moi"><span><b>${st.parties}</b> parties</span><span><b>${st.victoires}</b> victoires</span></div>
+        </div>
+        ${prochain ? `<div class="objectif">${icoSucces(prochain)}<span><small>Prochain succès</small><b>${h(prochain.nom)}</b> · ${h(prochain.description)}</span></div>` : ''}
+      </div>
+      <form class="panneau verre bloc-jouer" id="f-creer">
+        <h2>Jouer</h2>
         <div class="choix-type">
-          <label><input type="radio" name="type" value="publique" checked><span><b>Partie publique</b><small>Tout le monde peut la rejoindre</small></span></label>
+          <label><input type="radio" name="type" value="publique" checked><span><b>Partie publique</b><small>Visible par tout le monde</small></span></label>
           <label><input type="radio" name="type" value="privee"><span><b>Partie privée</b><small>Seulement avec ton lien</small></span></label>
         </div>
-        <button class="btn braise plein grand" type="submit">Allumer le feu</button>
-      </form>
-      <form class="panneau verre" id="f-code">
-        <h3>Rejoindre avec un code</h3>
-        <div class="ligne-code" style="margin-top:10px"><input type="text" id="code" maxlength="8" placeholder="CODE" autocomplete="off"><button class="btn">${art.icone('fleche', 'droite')}</button></div>
+        <button class="btn braise plein grand" type="submit">${art.icone('feu')} Créer la partie</button>
+        <div class="ou petit-ou">ou rejoindre avec un code</div>
+        <div class="ligne-code" id="f-code"><input type="text" id="code" maxlength="8" placeholder="CODE" autocomplete="off" aria-label="Code de la partie"><button class="btn" type="button" id="b-code" title="Rejoindre">${art.icone('fleche', 'droite')}</button></div>
       </form>
     </div>
-    <div class="panneau verre">
-      <h2>Le village</h2>
-      <div class="stats-village"><span class="stat"><b id="n-ligne">–</b> en ligne</span><span class="stat"><b id="n-cours">–</b> parties en cours</span>
-        ${E.stats?.parties ? `<span class="stat"><b>${E.stats.victoires}</b> victoires sur ${E.stats.parties}</span>` : ''}</div>
-      <div class="filtres segment" id="filtres">${[['toutes', 'Toutes'], ['vocal', 'Vocales'], ['texte', 'Textuelles'], ['ouvertes', 'Places libres']].map(([k, t]) => `<button type="button" data-f="${k}" class="${filtre === k ? 'actif' : ''}">${t}</button>`).join('')}</div>
+    <div class="panneau verre parties-publiques">
+      <div class="titre-bloc"><h2>Parties publiques</h2><div class="stats-village"><span class="stat"><i class="point-vert"></i><b id="n-ligne">–</b> en ligne</span><span class="stat"><b id="n-cours">–</b> en cours</span></div></div>
+      <div class="filtres segment" id="filtres">${[['toutes', 'Toutes'], ['ouvertes', 'Places libres'], ['vocal', 'Vocales'], ['texte', 'Textuelles']].map(([k, t]) => `<button type="button" data-f="${k}" class="${filtre === k ? 'actif' : ''}">${t}</button>`).join('')}</div>
       <ul class="registre" id="registre"><li class="vide" style="display:block">Chargement…</li></ul>
+    </div>
+    <div class="colonne communaute">
+      <div class="panneau verre bloc-commu"><h3><i class="point-vert"></i> En ligne maintenant</h3><div class="tetes-en-ligne" id="c-ligne"><span class="petit">…</span></div></div>
+      <div class="panneau verre bloc-commu"><h3>${art.icone('trophee')} Top de la semaine</h3><ol class="top5" id="c-top"></ol>
+        <a href="/classement" data-lien class="lien-discret">Voir tout le classement ${art.icone('fleche', 'droite')}</a></div>
+      <div class="panneau verre bloc-commu"><h3>${art.icone('trophee2')} Derniers succès</h3><ul class="succes-recents" id="c-succes"></ul></div>
     </div>
   </div></section>`;
   brancherEntete();
+  $('#b-compte')?.addEventListener('click', () => modaleCompte());
   $('#f-creer').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (e.submitter?.id === 'b-code') return;
     const f = new FormData(e.target);
     const reglages = { nom: 'Partie de ' + E.moi.nom, vocal: true, publique: f.get('type') === 'publique', modeStreamer: !!E.prefs.streamer, admission: 'auto', maxJoueurs: 12 };
     const r = await faire('creer', { reglages });
     if (r.ok) aller('/partie/' + r.code);
   });
-  $('#f-code').addEventListener('submit', (e) => { e.preventDefault(); const c = $('#code').value.trim().toUpperCase(); if (c) aller('/partie/' + c); });
+  const rejoindreCode = () => { const c = $('#code').value.trim().toUpperCase(); if (c) aller('/partie/' + c); };
+  $('#b-code').addEventListener('click', rejoindreCode);
+  $('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rejoindreCode(); } });
   $('#filtres').addEventListener('click', (e) => { const f = e.target.dataset.f; if (!f) return; garder('filtre', { v: f }); $$('#filtres button').forEach(b => b.classList.toggle('actif', b.dataset.f === f)); rafraichir(); });
+  let tour = 0;
   const rafraichir = async () => {
     if (!$('#registre')) return clearInterval(minuterieLobby);
     try {
       const r = await api('/api/parties');
       $('#n-ligne').textContent = r.enLigne; $('#n-cours').textContent = r.enCours;
       const f = memo('filtre', { v: 'toutes' }).v;
-      const liste = r.parties.filter(p => f === 'vocal' ? p.vocal : f === 'texte' ? !p.vocal : f === 'ouvertes' ? p.phase === 'lobby' && p.joueurs < p.max : true);
-      $('#registre').innerHTML = liste.length ? liste.map(p => `<li>${avatarHTML({ nom: p.hote, avatar: p.avatarHote, id: p.hote, apparence: p.apparenceHote })}
+      const liste = r.parties.filter(p => f === 'vocal' ? p.vocal : f === 'texte' ? !p.vocal : f === 'ouvertes' ? p.phase === 'lobby' && p.joueurs < p.max : true)
+        .sort((a, b) => (a.phase === 'lobby' ? 0 : 1) - (b.phase === 'lobby' ? 0 : 1) || (b.joueurs - a.joueurs));
+      $('#registre').innerHTML = liste.length ? liste.map(p => {
+        const libres = p.max - p.joueurs; const ouverte = p.phase === 'lobby' && libres > 0;
+        return `<li class="${ouverte ? '' : 'pleine'}">${avatarHTML({ id: p.idHote || p.hote, apparence: p.apparenceHote })}
         <div><div class="nom-partie">${h(p.nom)}</div><div class="etiquettes">
-          <span class="etiquette">${art.icone('gens')} ${p.joueurs}/${p.max}</span>
+          <span class="etiquette ${ouverte ? 'libre' : ''}">${art.icone('gens')} ${p.joueurs}/${p.max}${ouverte ? ` · ${libres} place${libres > 1 ? 's' : ''} libre${libres > 1 ? 's' : ''}` : ''}</span>
           <span class="etiquette">${art.icone(p.vocal ? 'micro' : 'bulle')} ${p.vocal ? 'Vocal' : 'Texte'}</span>
           ${p.phase !== 'lobby' ? '<span class="etiquette">En cours</span>' : ''}
           ${p.protegee ? `<span class="etiquette">${art.icone('cadenas')} Mot de passe</span>` : ''}
           ${p.streamer ? `<span class="etiquette">${art.icone('ecran')} Stream</span>` : ''}
           ${p.admission === 'manuelle' ? '<span class="etiquette">Sur validation</span>' : ''}
         </div></div>
-        <a class="btn mini" href="/partie/${p.code}" data-lien>${p.phase === 'lobby' ? 'Rejoindre' : 'Regarder'}</a></li>`).join('')
-        : `<li class="vide" style="display:block">Aucune partie publique pour l'instant.<br>Allume le premier feu de la soirée.</li>`;
+        <a class="btn mini ${ouverte ? 'braise' : ''}" href="/partie/${p.code}" data-lien>${p.phase === 'lobby' ? 'Rejoindre' : 'Regarder'}</a></li>`; }).join('')
+        : `<li class="vide" style="display:block">${art.icone('feu')}<br>Aucune partie publique pour l'instant.<br>Crée la première de la soirée : les joueurs en ligne la verront ici.</li>`;
     } catch {}
+    if (tour++ % 3 === 0) majCommunaute();
   };
   rafraichir(); minuterieLobby = setInterval(rafraichir, 5000);
 }
 
+async function majCommunaute() {
+  const r = await api('/api/communaute').catch(() => null);
+  if (!r || !$('#c-ligne')) return;
+  $('#c-ligne').innerHTML = r.enLigne.length ? r.enLigne.map(u => `<a href="/profil/${encodeURIComponent(u.id)}" data-lien class="tete-ligne" title="${h(u.nom)} · niveau ${u.niveau}">
+      <span class="avatar">${tete(u.id, u.apparence)}</span>${badgeNiveau(u.niveau, 'coin')}<span class="n">${h(u.nom)}</span></a>`).join('')
+    : '<span class="petit">Personne pour le moment.</span>';
+  $('#c-top').innerHTML = r.semaine.length ? r.semaine.map((u, i) => `<li><span class="rang r${i + 1}">${i + 1}</span>
+      <a href="/profil/${encodeURIComponent(u.id)}" data-lien class="qui"><span class="avatar">${tete(u.id, u.apparence)}</span><span class="n">${h(u.nom)}</span>${marqueDiscord(u)}</a>
+      <span class="xp">${u.xp} XP</span></li>`).join('')
+    : '<li class="petit vide-top">Personne n\'a encore joué cette semaine. La première place t\'attend.</li>';
+  $('#c-succes').innerHTML = r.succes.length ? r.succes.map(s => { const d = succesDef(s.cle); return `<li>${icoSucces(d)}<span>
+      <a href="/profil/${encodeURIComponent(s.id)}" data-lien>${h(s.nom)}</a> a débloqué <b>${h(d.nom)}</b><small>${depuis(s.obtenu_le)}</small></span></li>`; }).join('')
+    : '<li class="petit">Les succès débloqués par les joueurs apparaîtront ici.</li>';
+}
+
+// ================= Classement =================
 async function pageClassement() {
   document.body.className = 'nuit';
-  const r = await api('/api/classement').catch(() => ({ classement: [] }));
-  app.innerHTML = `<div class="voile"></div><section class="ecran">${entete()}<div class="panneau verre" style="max-width:640px;margin:0 auto">
-    <h2>Classement du village</h2><p class="petit">Les victoires de toutes les parties terminées.</p>
-    <ul class="registre">${r.classement.map((u, i) => `<li>${avatarHTML({ nom: u.nom_affiche, avatar: u.avatar, id: u.id, apparence: u.apparence })}
-      <div><div class="nom-partie">${i + 1}. ${h(u.nom_affiche)}</div><div class="petit">${u.parties} parties</div></div>
-      <b class="titre" style="font-size:26px;color:var(--sang)">${u.victoires}</b></li>`).join('') || '<li class="vide" style="display:block">Aucune partie terminée pour le moment.</li>'}</ul>
-    <a class="btn clair" href="/" data-lien>Retour</a></div></section>`;
+  const periode = memo('periode', { v: 'semaine' }).v;
+  const r = await api('/api/classement' + (periode === 'semaine' ? '?periode=semaine' : '')).catch(() => ({ classement: [] }));
+  const l = r.classement;
+  const podium = l.slice(0, 3);
+  const ordre = [1, 0, 2].filter(i => podium[i]);
+  app.innerHTML = `<div class="voile"></div><section class="ecran">${entete()}<div class="page-classement">
+    <div class="titre-bloc"><div><h2>Classement du village</h2><p class="petit">Classé par expérience gagnée : 10 XP par partie, +20 pour une victoire, +5 si tu survis.</p></div>
+      <div class="segment" id="periode"><button data-p="semaine" class="${periode === 'semaine' ? 'actif' : ''}">Cette semaine</button><button data-p="toujours" class="${periode === 'toujours' ? 'actif' : ''}">Depuis toujours</button></div></div>
+    ${l.length ? `<div class="podium">${ordre.map(i => { const u = podium[i]; return `<a href="/profil/${encodeURIComponent(u.id)}" data-lien class="marche m${i + 1}">
+        <div class="perso">${perso(u.id, u.apparence)}</div>
+        <div class="socle verre"><span class="rang r${i + 1}">${i + 1}</span><b class="n">${h(u.nom)}${marqueDiscord(u)}</b>
+        <span class="petit">${badgeNiveau(u.niveau)} ${u.xp} XP · ${u.victoires} victoire${u.victoires > 1 ? 's' : ''}</span></div></a>`; }).join('')}</div>` : ''}
+    <div class="panneau verre">
+    <ul class="registre classement">${l.slice(3).map((u, i) => `<li>
+      <span class="rang">${i + 4}</span>
+      <a href="/profil/${encodeURIComponent(u.id)}" data-lien class="qui"><span class="avatar">${tete(u.id, u.apparence)}</span>
+        <span><span class="nom-partie">${h(u.nom)}${marqueDiscord(u)}</span><span class="petit">${u.parties} partie${u.parties > 1 ? 's' : ''} · ${pourcent(u.victoires, u.parties)} % de victoires</span></span></a>
+      ${badgeNiveau(u.niveau)}<b class="xp">${u.xp} XP</b></li>`).join('')
+      || `<li class="vide" style="display:block">${l.length ? 'Le podium est au complet. Joue pour y entrer !' : (periode === 'semaine' ? 'Aucune partie terminée cette semaine.' : 'Aucune partie terminée pour le moment.')}</li>`}</ul>
+    </div></div></section>`;
   brancherEntete();
+  $('#periode').addEventListener('click', (e) => { const p = e.target.dataset.p; if (p) { garder('periode', { v: p }); pageClassement(); } });
+}
+
+// ================= Profil =================
+function htmlProfil(d, compact = false) {
+  const { utilisateur: u, stats: st } = d;
+  const moi = E.moi?.id === u.id;
+  const obtenus = d.succes.filter(s => s.obtenu_le).length;
+  const prefere = [...st.parRole].sort((a, b) => b.parties - a.parties)[0];
+  const camps = ['village', 'loups'].map(c => ({ c, ...(st.parCamp.find(x => x.camp === c) || { parties: 0, victoires: 0 }) }));
+  const date = u.cree_le > 1e12 ? new Date(u.cree_le).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) : '';
+  return `<div class="profil ${compact ? 'compact' : ''}">
+    <div class="profil-tete verre">
+      <div class="perso-profil">${perso(u.id, u.apparence)}</div>
+      <div class="identite">
+        <div class="nom-profil">${h(u.nom)}${d.enLigne ? '<i class="point-vert" title="En ligne"></i>' : ''}</div>
+        ${u.discord ? `<div class="id-discord">${logoDiscord()} <span>@${h(u.discord)}</span></div>` : ''}
+        <div class="ligne-niv grand">${badgeNiveau(st.niveau, 'grand')}<div class="xp-texte"><b>Niveau ${st.niveau}</b><small>${st.xpNiveau} / ${st.xpSuivant} XP vers le niveau ${st.niveau + 1}</small></div></div>
+        ${barreXp(st)}
+        <div class="petit">${date ? `Au village depuis ${h(date)} · ` : ''}${st.xp} XP au total</div>
+        ${moi && !compact ? `<div class="actions-profil"><button class="btn mini clair" id="b-perso-profil">${ICONE_PERSO} Mon personnage</button>
+          ${u.fournisseur !== 'discord' ? '<button class="btn mini clair" id="b-pseudo">Changer de pseudo</button>' : ''}</div>` : ''}
+      </div>
+      ${obtenus ? `<div class="medailles"><small>Derniers succès</small><div>${d.succes.filter(s => s.obtenu_le).sort((a, b) => b.obtenu_le - a.obtenu_le).slice(0, 4)
+        .map(s => `<span class="medaille" title="${h(s.nom)} : ${h(s.description)}">${icoSucces(s)}</span>`).join('')}</div></div>` : ''}
+    </div>
+    <div class="profil-grille">
+      <div class="panneau verre">
+        <h3>Statistiques</h3>
+        <div class="tuiles-stats">
+          <div><b>${st.parties}</b><span>parties</span></div><div><b>${st.victoires}</b><span>victoires</span></div>
+          <div><b>${pourcent(st.victoires, st.parties)} %</b><span>de victoires</span></div><div><b>${st.survies}</b><span>survies</span></div>
+        </div>
+        <div class="camps">${camps.map(x => `<div class="camp camp-${x.c}"><span>${art.sigil(x.c === 'loups' ? 'loup' : 'villageois')} ${NOMS_CAMPS[x.c]}</span>
+          <div class="jauge"><i style="width:${pourcent(x.victoires, x.parties)}%"></i></div><small>${x.parties ? `${pourcent(x.victoires, x.parties)} % de victoires sur ${x.parties} partie${x.parties > 1 ? 's' : ''}` : 'Pas encore joué'}</small></div>`).join('')}</div>
+        ${prefere ? `<div class="role-prefere"><span class="ico-role role-${prefere.role}">${art.sigil(prefere.role)}</span><span><small>Rôle le plus joué</small><b>${h(E.roles[prefere.role]?.nom || prefere.role)}</b> · ${prefere.parties} fois</span></div>` : ''}
+      </div>
+      <div class="panneau verre">
+        <h3>Succès <span class="compte-succes">${obtenus} / ${d.succes.length}</span></h3>
+        <div class="grille-succes">${d.succes.map(s => `<div class="succes ${s.obtenu_le ? 'obtenu' : 'verrou'}" title="${h(s.description)}${s.obtenu_le ? ' · débloqué ' + depuis(s.obtenu_le) : ''}">
+          <span class="ico-succes">${s.obtenu_le ? icoSucces(s) : art.icone('cadenas')}</span><b>${h(s.nom)}</b><small>${h(s.description)}</small></div>`).join('')}</div>
+      </div>
+      <div class="panneau verre">
+        <h3>Dernières parties</h3>
+        <ul class="dernieres">${d.parties.map(p => `<li class="${p.gagne ? 'gagne' : 'perdu'}"><span class="ico-role role-${p.role}">${art.sigil(p.role)}</span>
+          <span><b>${h(E.roles[p.role]?.nom || p.role)}</b><small>${p.joueurs} joueurs · ${depuis(p.fini_le)}${p.survivant ? ' · a survécu' : ''}</small></span>
+          <span class="resultat-p">${p.gagne ? 'Victoire' : 'Défaite'}<small>+${p.xp} XP</small></span></li>`).join('') || '<li class="vide" style="display:block">Aucune partie terminée pour le moment.</li>'}</ul>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function pageProfil(id) {
+  document.body.className = 'nuit';
+  let d;
+  try { d = await api('/api/profil/' + encodeURIComponent(id)); }
+  catch (e) { toast(e.message, true); return aller('/', true); }
+  app.innerHTML = `<div class="voile"></div><section class="ecran">${E.moi ? entete() : `<header class="entete"><a href="/" data-lien class="lien-logo">${art.logo()}</a></header>`}${htmlProfil(d)}</section>`;
+  brancherEntete();
+  $('#b-perso-profil')?.addEventListener('click', () => window.ouvrirGarderobe?.());
+  $('#b-pseudo')?.addEventListener('click', changerPseudo);
+}
+
+async function modaleProfil(id) {
+  const d = await api('/api/profil/' + encodeURIComponent(id)).catch(e => { toast(e.message, true); return null; });
+  if (!d) return;
+  const f = document.createElement('div'); f.className = 'modale-fond';
+  f.innerHTML = `<div class="modale modale-profil verre">${htmlProfil(d, true)}<div class="actions"><button class="btn" data-a="ok">Fermer</button></div></div>`;
+  document.body.append(f);
+  f.addEventListener('click', (e) => { if (e.target === f || e.target.closest('[data-a=ok]')) f.remove(); if (e.target.closest('a[data-lien]')) f.remove(); });
+}
+
+async function changerPseudo() {
+  const p = await demander('Changer de pseudo', 'Nouveau pseudo', 'text', E.moi.nom);
+  if (p === null) return;
+  try {
+    const r = await api('/api/pseudo', { pseudo: p });
+    E.moi = r.utilisateur; toast('Pseudo modifié.'); connecterSocket(); route();
+  } catch (e) { toast(e.message, true); }
+}
+
+// Fin de partie : XP gagnée, niveau, succès débloqués
+function surProgression(pr) {
+  E.stats = { ...(E.stats || {}), xp: pr.xp, niveau: pr.niveau, xpNiveau: pr.xpNiveau, xpSuivant: pr.xpSuivant };
+  E.mesSucces = [...new Set([...(E.mesSucces || []), ...pr.succes.map(s => s.cle)])];
+  const html = `<div class="progression-fin">
+    <div class="ligne-gain"><span class="gain-xp">+${pr.gain} XP</span>${badgeNiveau(pr.niveau)}${barreXp(pr)}<small>${pr.xpNiveau} / ${pr.xpSuivant}</small></div>
+    ${pr.monte ? `<div class="monte-niveau">Niveau ${pr.niveau} atteint !</div>` : ''}
+    ${pr.succes.length ? `<div class="succes-fin-liste">${pr.succes.map(s => `<span class="succes-fin" title="${h(s.description)}">${icoSucces(s)}<b>${h(s.nom)}</b></span>`).join('')}</div>` : ''}
+  </div>`;
+  const placer = (essai = 0) => {
+    const fin = $('.fin-ecran .fin');
+    if (fin && !$('.progression-fin', fin)) { const sous = $('.sous', fin); sous ? sous.insertAdjacentHTML('afterend', html) : fin.insertAdjacentHTML('beforeend', html); return; }
+    if (essai < 12) return setTimeout(() => placer(essai + 1), 500);
+    toast(`+${pr.gain} XP${pr.monte ? ` · niveau ${pr.niveau} atteint !` : ''}`);
+    for (const s of pr.succes) toast(`Succès débloqué : ${s.nom}`);
+  };
+  placer();
+  if (pr.monte || pr.succes.length) sons.sonInterface?.('bascule');
 }
 
 // ================= Entrée dans une partie =================
@@ -278,10 +557,10 @@ function quitterPartieLocale(prevenir = false) {
   sons.ambianceFeu(false);
 }
 
-function demander(titre, label, type = 'text') {
+function demander(titre, label, type = 'text', valeur = '') {
   return new Promise((res) => {
     const f = document.createElement('div'); f.className = 'modale-fond';
-    f.innerHTML = `<form class="modale verre"><h2>${h(titre)}</h2><label class="champ"><span>${h(label)}</span><input type="${type}" required></label>
+    f.innerHTML = `<form class="modale verre"><h2>${h(titre)}</h2><label class="champ"><span>${h(label)}</span><input type="${type}" value="${h(valeur)}" required></label>
       <div class="actions"><button type="button" class="btn clair" data-a="annuler">Annuler</button><button class="btn braise">Valider</button></div></form>`;
     document.body.append(f); $('input', f).focus();
     $('form', f).addEventListener('submit', (e) => { e.preventDefault(); const v = $('input', f).value; f.remove(); res(v); });
@@ -449,7 +728,7 @@ function majTable(racine = $('#table'), vue = E.vue) {
     if ($('.jetons', el).dataset.v !== jetons) { $('.jetons', el).innerHTML = jetons; $('.jetons', el).dataset.v = jetons; }
     const marque = choisi ? `<span class="cible-marque">${art.icone(ICONES_ACTION[typeCible] || 'cible')}</span>` : '';
     if ($('.marque', el).dataset.v !== marque) { $('.marque', el).innerHTML = marque; $('.marque', el).dataset.v = marque; }
-    const nom = `${p.hoteId === j.id ? `<i class="couronne-nom" title="Chef de la partie">${art.icone('couronne')}</i>` : ''}${j.avatar ? avatarHTML(j) : ''}<span>${h(j.nom)}</span>${j.pret ? `<i class="pret-nom" title="Prêt">${art.icone('ok')}</i>` : ''}`;
+    const nom = `${p.hoteId === j.id ? `<i class="couronne-nom" title="Chef de la partie">${art.icone('couronne')}</i>` : ''}${j.avatar ? avatarHTML(j) : ''}${p.phase === 'lobby' ? badgeNiveau(j.niveau) : ''}<span>${h(j.nom)}</span>${marqueDiscord(j)}${j.pret ? `<i class="pret-nom" title="Prêt">${art.icone('ok')}</i>` : ''}`;
     if ($('.etiquette-nom', el).dataset.v !== nom) { $('.etiquette-nom', el).innerHTML = nom; $('.etiquette-nom', el).dataset.v = nom; }
   });
   for (const el of racine.querySelectorAll('.joueur')) if (!presents.has(el.dataset.id)) { el.style.opacity = 0; setTimeout(() => el.remove(), 500); }
@@ -539,7 +818,7 @@ function ligneSysteme(m) {
 function ligneMessage(m, avatars) {
   if (m.systeme) return ligneSysteme(m);
   if (m.secret) return `<div class="msg secret">${art.icone('oeil')}<span>${h(m.texte)}</span></div>`;
-  return `<div class="msg ${m.canal}">${avatarHTML(avatars[m.auteur] || { id: m.auteur, nom: m.nom })}<div class="bulle"><b>${h(m.nom)}</b>${h(m.texte)}</div></div>`;
+  return `<div class="msg ${m.canal}">${avatarHTML(avatars[m.auteur] || { id: m.auteur, nom: m.nom })}<div class="bulle"><b>${h(m.nom)}${marqueDiscord(avatars[m.auteur])}</b>${h(m.texte)}</div></div>`;
 }
 function construireCote() {
   E.cleFil = null; E.filLibre = false;
@@ -711,7 +990,7 @@ function majRassemblement() {
     <div class="ligne-reglage"><span>Admission</span><span class="segment"><button data-adm="auto" class="${r.admission === 'auto' ? 'actif' : ''}">Automatique</button><button data-adm="manuelle" class="${r.admission === 'manuelle' ? 'actif' : ''}">Sur validation</button></span></div>
     <label class="interrupteur"><span>Inscriptions ouvertes</span><input type="checkbox" data-h="ouvert" ${p.verrouillee ? '' : 'checked'}></label>
     ${inter('spectateurs', 'Spectateurs autorisés', r.spectateurs)}
-    ${p.attente?.length ? `<ul class="liste-attente">${p.attente.map(a => `<li>${avatarHTML(a)}<span class="n">${h(a.nom)}</span>
+    ${p.attente?.length ? `<ul class="liste-attente">${p.attente.map(a => `<li>${avatarHTML(a)}<span class="n">${h(a.nom)}${marqueDiscord(a)}</span>
         <button class="btn-ico on" style="width:32px;height:32px" data-acc="${a.id}" title="Accepter">${art.icone('ok')}</button>
         <button class="btn-ico off" style="width:32px;height:32px" data-ref="${a.id}" title="Refuser">${art.icone('croix')}</button></li>`).join('')}</ul>
         <div style="display:flex;gap:6px;margin-top:8px;align-items:center"><button class="btn mini" data-h="tirer">${art.icone('des')} Tirer au sort</button>
@@ -815,10 +1094,11 @@ function popoverJoueur(id, cx, cy) {
   const d = document.createElement('div'); d.className = 'popover verre';
   const vol = E.vocal?.r.volumes[id] ?? 1;
   const role = roleAffiche(j);
-  d.innerHTML = `<h3>${avatarHTML(j)} <span>${h(j.nom)}${p.hoteId === id ? `<small class="chef">${art.icone('couronne')} Chef de la partie</small>` : ''}</span></h3>
+  d.innerHTML = `<h3>${avatarHTML(j)} <span>${h(j.nom)}${marqueDiscord(j)}${p.hoteId === id ? `<small class="chef">${art.icone('couronne')} Chef de la partie</small>` : ''}<small class="niv-pop">${badgeNiveau(j.niveau)} Niveau ${j.niveau || 1}</small></span></h3>
     ${role ? `<p class="petit" style="margin:0 0 6px">${art.sigil(role)} ${h(E.roles[role].nom)}</p>` : ''}
     ${!j.connecte ? '<p class="petit">Déconnecté</p>' : ''}${j.muet ? '<p class="petit">Micro coupé par le chef</p>' : ''}
     ${id === moi.id ? `<button class="btn mini clair" data-p="garderobe">Modifier mon personnage</button>` : ''}
+    <button class="btn mini clair voir-profil" data-p="profil">${art.icone('oeil')} Voir son profil</button>
     ${id !== moi.id && E.vocal?.actif ? `<label class="champ"><span>Volume de sa voix</span><input type="range" min="0" max="1" step="0.05" value="${vol}" data-vol></label>` : ''}
     ${moi.estHote && id !== moi.id ? `<div class="actions-chef">
       <button class="btn mini clair" data-p="muet">${art.icone(j.muet ? 'micro' : 'microOff')} ${j.muet ? 'Réactiver son micro' : 'Couper son micro'}</button>
@@ -834,6 +1114,7 @@ function popoverJoueur(id, cx, cy) {
   d.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-p]')?.dataset.p; if (!a) return;
     if (a === 'garderobe') { fermerPopover(); return ouvrirGarderobe(); }
+    if (a === 'profil') { fermerPopover(); return modaleProfil(id); }
     if ((a === 'bannir' || a === 'expulser') && !confirm(`${a === 'bannir' ? 'Bannir définitivement' : 'Exclure de la partie'} ${j.nom} ?`)) return;
     await faire('hote', { action: a, id, valeur: a === 'muet' ? !j.muet : undefined }); fermerPopover();
   });
@@ -991,9 +1272,17 @@ async function modaleReglages() {
     <div class="section"><h3>${art.icone('ecran')} Diffusion</h3>
       <label class="interrupteur"><span>Mode Streamer (masque rôle, secrets et liens)</span><input type="checkbox" data-p="streamer" ${E.prefs.streamer ? 'checked' : ''}></label>
       ${E.code ? `<button class="btn mini clair" data-a="tel">${art.icone('tel')} Écran privé sur téléphone</button>` : ''}</div>
-    ${E.moi ? `<div class="section"><h3>Compte</h3><p class="petit" style="margin:0 0 8px">${E.moi.type === 'discord' ? `Connecté avec Discord (${h(E.moi.pseudo)})` : 'Compte invité'}</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${E.moi.type === 'discord' ? '<button class="btn mini clair" data-a="dissocier">Dissocier Discord</button>' : E.discordDispo ? `<button class="btn mini discord" data-a="lier">${art.icone('discord')} Se connecter avec Discord</button>` : ''}
-      <button class="btn mini sang" data-a="deco">${art.icone('porte')} Se déconnecter</button></div></div>` : ''}
+    ${E.moi ? `<div class="section"><h3>Compte</h3>
+      <p class="petit compte-ligne">${{ discord: `${logoDiscord()} Connecté avec Discord${E.moi.discord ? ` (@${h(E.moi.discord)})` : ''}`, google: `${logoGoogle()} Compte Google${E.moi.email ? ` (${h(masquerEmail(E.moi.email))})` : ''}`,
+        email: `${ICONE_EMAIL} Compte e-mail (${h(masquerEmail(E.moi.email || ''))})`, invite: 'Compte invité : ta progression reste sur cet appareil.' }[E.moi.fournisseur] || ''}
+        ${E.moi.fournisseur !== 'discord' && E.moi.discord ? `<br>${logoDiscord()} Discord lié (@${h(E.moi.discord)})` : ''}</p>
+      <div class="boutons-compte">
+        ${E.moi.fournisseur === 'invite' ? `<button class="btn mini braise" data-a="compte">${ICONE_EMAIL} Créer un compte</button>` : ''}
+        ${!E.moi.discord && E.discordDispo ? `<button class="btn mini discord" data-a="lier">${logoDiscord('', true)} Lier Discord</button>` : ''}
+        ${E.moi.fournisseur === 'invite' && E.googleDispo ? `<button class="btn mini google" data-a="google">${logoGoogle()} Continuer avec Google</button>` : ''}
+        ${E.moi.fournisseur !== 'discord' ? '<button class="btn mini clair" data-a="pseudo">Changer de pseudo</button>' : ''}
+        ${E.moi.discord ? '<button class="btn mini clair" data-a="dissocier">Dissocier Discord</button>' : ''}
+        <button class="btn mini sang" data-a="deco">${art.icone('porte')} Se déconnecter</button></div></div>` : ''}
     <div class="actions"><button class="btn" data-a="ok">Fermer</button></div><p class="credits">${h(art.CREDITS)}</p></div>`;
   document.body.append(f);
   let test = null, boucle = null;
@@ -1045,8 +1334,11 @@ async function modaleReglages() {
     }
     if (a === 'touche') { e.target.textContent = 'Appuie sur une touche…'; addEventListener('keydown', function k(ev) { ev.preventDefault(); appliquerVoix({ touche: ev.code }); e.target.textContent = nomTouche(ev.code); removeEventListener('keydown', k); }); }
     if (a === 'tel') { f.remove(); clearInterval(boucle); modaleTelephone(); }
-    if (a === 'dissocier') { if (!confirm('Dissocier ton compte Discord ? Tu garderas tes statistiques en compte invité.')) return; const r = await api('/api/discord/dissocier', {}); E.moi = r.utilisateur; toast('Compte Discord dissocié.'); f.remove(); route(); }
+    if (a === 'dissocier') { if (!confirm(E.moi.fournisseur === 'discord' ? 'Dissocier ton compte Discord ? Tu garderas tes statistiques en compte invité.' : 'Dissocier ton compte Discord ?')) return; const r = await api('/api/discord/dissocier', {}); E.moi = r.utilisateur; toast('Compte Discord dissocié.'); f.remove(); route(); }
     if (a === 'lier') location.href = '/auth/discord?suite=' + encodeURIComponent(location.pathname);
+    if (a === 'google') location.href = '/auth/google?suite=' + encodeURIComponent(location.pathname);
+    if (a === 'compte') { clearInterval(boucle); test?.stop(); f.remove(); modaleCompte(); }
+    if (a === 'pseudo') { clearInterval(boucle); test?.stop(); f.remove(); changerPseudo(); }
     if (a === 'deco') { await api('/api/deconnexion', {}); quitterPartieLocale(true); E.socket?.disconnect(); E.socket = null; E.moi = null; f.remove(); aller('/'); }
   });
 }
