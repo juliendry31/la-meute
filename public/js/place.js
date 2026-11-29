@@ -80,8 +80,7 @@ export class Place {
   }
 
   async chargerFeu() {
-    // Feu dessiné partout (même style cartoon que les persos) ; le feu 3D reste disponible avec ?feu3d dans l'adresse
-    if (this.leger || !webglDispo() || !/[?&]feu3d\b/.test(location.search)) return;
+    if (this.leger || !webglDispo()) return; // téléphone : le feu dessiné suffit, bien plus léger
     try {
       const { Feu3D } = await import('./feu3d.js');
       if (this.detruit) return;
