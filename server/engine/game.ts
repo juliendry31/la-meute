@@ -33,7 +33,7 @@ export interface Reglages {
 
 export const REGLAGES_DEFAUT: Reglages = {
   nom: 'Partie du village', maxJoueurs: 12, composition: compositionParDefaut(12), compoAuto: true,
-  dureeEtapeNuit: 30, dureeDebat: 120, dureeVote: 45, egalite: 'personne',
+  dureeEtapeNuit: 30, dureeDebat: 90, dureeVote: 30, egalite: 'personne',
   vocal: true, publique: false, motDePasse: '', modeStreamer: false, admission: 'auto',
   spectateurs: true, mortsVoientRoles: true,
 };
@@ -91,6 +91,7 @@ export class Partie {
   private corbeauFait = false;
   private anciensBlesses = new Set<string>();
   idiotsReveles = new Set<string>();
+  prets = new Set<string>();
   potions = { vie: true, mort: true };
   votes = new Map<string, string>();
   private eliminesVote: string | null = null;
@@ -164,6 +165,7 @@ export class Partie {
     if (!j) { this.bus.changement(); return; }
     if (this.phase === 'lobby' || this.phase === 'fin') {
       this.joueurs = this.joueurs.filter(x => x.id !== id);
+      this.prets.delete(id);
       this.systeme(`${j.nom} a quitté la partie`);
       this.bus.animation('depart', { id });
       this.promouvoirFile();
@@ -319,8 +321,8 @@ export class Partie {
     r.nom = String(r.nom || REGLAGES_DEFAUT.nom).slice(0, 40);
     r.maxJoueurs = borne(r.maxJoueurs, MIN_JOUEURS, 16, 12);
     r.dureeEtapeNuit = borne(r.dureeEtapeNuit, 5, 120, 30);
-    r.dureeDebat = borne(r.dureeDebat, 10, 600, 120);
-    r.dureeVote = borne(r.dureeVote, 10, 180, 45);
+    r.dureeDebat = borne(r.dureeDebat, 10, 600, 90);
+    r.dureeVote = borne(r.dureeVote, 10, 180, 30);
     r.motDePasse = String(r.motDePasse || '').slice(0, 40);
     r.egalite = r.egalite === 'aleatoire' ? 'aleatoire' : 'personne';
     r.admission = r.admission === 'manuelle' ? 'manuelle' : 'auto';
@@ -372,6 +374,15 @@ export class Partie {
 
   // ---------- Déroulement ----------
 
+  // Bouton « Prêt » du salon
+  basculerPret(id: string) {
+    const j = this.joueur(id);
+    if (!j || this.phase !== 'lobby') refuser('Pas maintenant.');
+    if (this.prets.has(id)) { this.prets.delete(id); this.systeme(`${j!.nom} n'est plus prêt`); }
+    else { this.prets.add(id); this.systeme(`${j!.nom} est prêt !`, 'pret'); }
+    this.bus.changement();
+  }
+
   lancer(hote: string) {
     this.exigerHote(hote);
     if (this.phase !== 'lobby') refuser('La partie est déjà lancée.');
@@ -387,6 +398,7 @@ export class Partie {
     if (this.reglages.spectateurs) for (const a of this.attente) this.spectateurs.set(a.id, a);
     this.attente = [];
     this.potions = { vie: true, mort: true };
+    this.prets.clear();
     this.amoureux = null; this.cupidonChoix = []; this.cupidonFait = false; this.dernierProtege = null;
     this.corbeauMarque = null; this.anciensBlesses.clear(); this.idiotsReveles.clear();
     this.passer('distribution', DUREES_FIXES.distribution, () => this.debutNuit());
@@ -834,7 +846,7 @@ export class Partie {
         lien: estHote ? this.lien : undefined, lienActif: this.lienActif, cleObs: estHote ? this.cleObs : undefined,
         potions: moi?.role === 'sorciere' || this.phase === 'fin' ? this.potions : undefined,
         joueurs: this.joueurs.map(j => ({
-          id: j.id, nom: j.nom, avatar: j.avatar, invite: j.invite, vivant: j.vivant, connecte: j.connecte, muet: j.muet,
+          id: j.id, nom: j.nom, avatar: j.avatar, invite: j.invite, vivant: j.vivant, connecte: j.connecte, muet: j.muet, pret: this.phase === 'lobby' && this.prets.has(j.id),
           role: this.roleVisible(moi, j),
           vote: voteVisible ? this.votes.get(j.id) || null : null,
           choixLoup: loupsVoient && j.role === 'loup' ? this.votesLoups.get(j.id) || null : null,
