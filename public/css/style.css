@@ -527,7 +527,7 @@ input[type=email] { width: 100%; padding: 12px 14px; border-radius: 12px; border
 @keyframes flotte-marque { 50% { transform: translateX(-50%) translateY(-5px); } }
 .joueur .etiquette-nom {
   margin-top: -8px; position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 5px; max-width: 150px;
-  padding: 3px 10px 3px 3px; border-radius: 20px; background: rgba(12, 15, 32, .82); border: 1px solid rgba(255,255,255,.14);
+  padding: 3px 11px; border-radius: 20px; background: rgba(12, 15, 32, .82); justify-content: center; line-height: 1.25; border: 1px solid rgba(255,255,255,.14);
   font-family: var(--titre); font-weight: 600; font-size: 14px; white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,.35); backdrop-filter: blur(6px);
 }
 .joueur .etiquette-nom .avatar { width: 20px; height: 20px; }
@@ -739,7 +739,7 @@ body.obs.transparent .obs-racine .feu-centre { display: none; }
   .ma-carte { width: 60px; }
   .consigne { top: 96px; bottom: auto; padding: 8px 12px; width: max-content; max-width: 94vw; flex-wrap: wrap; justify-content: center; text-align: center; }
   .consigne .texte { font-size: 15px; } .consigne .detail { font-size: 12px; }
-  .joueur { --taille: 64px !important; }
+  .table:not(.p25) .joueur { --taille: 64px !important; }
   .joueur .etiquette-nom { font-size: 11px; max-width: 86px; }
   .joueur .etiquette-nom .avatar { display: none; }
   .feu-centre { width: 84px; }
@@ -889,3 +889,61 @@ body.obs.transparent .obs-racine .feu-centre { display: none; }
 
 /* Accueil : bouton garde-robe sous les persos */
 .accueil-heros .b-mon-perso { margin-top: 18px; }
+/* ==========================================================
+   Place du village en 2,5D (public/js/place.js, feu3d.js)
+   ========================================================== */
+.table.p25 { z-index: 1; }
+.table.p25 .feu3d { position: absolute; pointer-events: none; }
+.table.p25 .feu-centre { transform: translate(-50%, -86%); aspect-ratio: 1; }
+.table.p25 .joueur { transform: translate(-50%, calc(var(--taille) * -1.333)); transition: opacity .5s; animation-name: arrivee-p25; }
+@keyframes arrivee-p25 { 0% { opacity: 0; transform: translate(-50%, calc(var(--taille) * -1.333 - 200px)) scale(.6); } 60% { opacity: 1; } 100% { opacity: 1; transform: translate(-50%, calc(var(--taille) * -1.333)); } }
+.table.p25 .joueur .perso { filter: var(--eclairage, brightness(1)) drop-shadow(0 2px 2px rgba(0,0,0,.22)); scale: 1 1; transition: transform .25s cubic-bezier(.3,1.6,.5,1), filter .4s, scale .22s ease; }
+.table.p25 .joueur.vers-gauche .perso { scale: -1 1; }
+.table.p25 .joueur .perso-svg .ombre { display: none; }
+.table.p25 .joueur.marche .perso-svg { animation: pas .34s ease-in-out infinite alternate; transform-origin: 50% 96%; }
+@keyframes pas { from { transform: translateY(0) rotate(-2.5deg); } to { transform: translateY(-4%) rotate(2.5deg); } }
+.table.p25 .joueur .ombre-sol, .table.p25 .joueur .ombre-portee { position: absolute; left: 50%; top: calc(var(--taille) * 1.333); pointer-events: none; z-index: -1; transition: opacity .4s; }
+.table.p25 .joueur .ombre-sol { width: calc(var(--taille) * .66); height: calc(var(--taille) * .66 * var(--ecrase, .35)); transform: translate(-50%, -50%); border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(10,8,6,.6), rgba(10,8,6,.32) 60%, transparent); }
+.table.p25 .joueur .ombre-portee { width: var(--ombre-l, 30px); height: var(--ombre-e, 10px); transform-origin: 0 50%; transform: translateY(-50%) rotate(var(--ombre-a, 0rad)); border-radius: 50%;
+  background: radial-gradient(farthest-side at 18% 50%, rgba(10,8,6,var(--ombre-o, .4)), rgba(10,8,6,0)); filter: blur(2px); }
+.table.p25 .joueur.mort .ombre-sol, .table.p25 .joueur.mort .ombre-portee { opacity: .25; }
+.table.p25 .joueur .anneau-sol { bottom: auto; top: calc(var(--taille) * 1.333); width: calc(var(--taille) * 1.1); height: calc(var(--taille) * 1.1 * var(--ecrase, .35)); transform: translate(-50%, -50%); z-index: -1; }
+.table.p25 .joueur.ciblable .anneau-sol { animation: pulse-sol-p25 1.2s ease-in-out infinite; }
+@keyframes pulse-sol-p25 { 50% { transform: translate(-50%, -50%) scale(1.08); opacity: .7; } }
+.table.p25 .joueur .etiquette-nom { margin-top: calc(var(--taille) * .02); }
+.table.p25 .clic-sol { position: absolute; width: calc(var(--l) * 2); height: calc(var(--l) * 2 * var(--e)); transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none;
+  border: 2px solid rgba(255, 214, 150, .85); box-shadow: 0 0 10px rgba(255, 170, 80, .6); animation: clic-sol .7s ease-out both; }
+@keyframes clic-sol { from { transform: translate(-50%, -50%) scale(.3); opacity: 1; } to { transform: translate(-50%, -50%) scale(1.25); opacity: 0; } }
+.decor { transform-origin: 50% 0; transition: transform .6s; }
+.decor.decale { -webkit-mask-image: linear-gradient(#000 calc(100% - 90px), transparent); mask-image: linear-gradient(#000 calc(100% - 90px), transparent); }
+#fond { background: linear-gradient(180deg, #060d18 40%, #2a2520 70%, #1a1612); }
+body.nuit #fond { background: linear-gradient(180deg, #060d18 40%, #10151c 70%, #0b0e12); }
+.lueur-sol { position: fixed; transform: translate(-50%, -50%); pointer-events: none; border-radius: 50%; mix-blend-mode: screen; opacity: 0;
+  background: radial-gradient(closest-side, rgba(255, 175, 90, .55), rgba(255, 130, 50, .22) 45%, rgba(255, 110, 40, .07) 75%, transparent); animation: vacille-sol 2.6s ease-in-out infinite; transition: opacity 1s; }
+@keyframes vacille-sol { 30% { filter: brightness(1.12); } 55% { filter: brightness(.92); } 80% { filter: brightness(1.06); } }
+@media (max-width: 820px) {
+  .cote { width: auto; }
+  .jeu .table { right: 0; }
+}
+
+/* Étiquette de nom : centrée ; un peu moins de marge à gauche quand une icône (couronne, niveau) ouvre l'étiquette */
+.joueur .etiquette-nom:has(> .couronne-nom:first-child, > .avatar:first-child, > .niv:first-child) { padding-left: 5px; }
+.joueur .etiquette-nom:has(> .pret-nom:last-child, > .marque-discord:last-child) { padding-right: 6px; }
+
+
+/* Annonce du rôle qui se réveille : bandeau horizontal centré sous la phase, carte à gauche, temps à droite */
+.jeu .sous-titre { left: 50%; top: 92px; transform: translateX(-50%); width: max-content; max-width: min(620px, calc(100vw - 2 * 380px)); text-align: left; z-index: 6; }
+.jeu .annonce-haut { padding: 8px 12px 8px 10px; gap: 14px; border-radius: 18px; }
+.jeu .annonce-haut .texte-annonce { font-size: 16px; flex: 1; min-width: 0; }
+.annonce-haut .role-annonce { font-family: var(--titre); font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #ffc46b; margin-bottom: 1px; }
+.jeu .annonce-haut.tour-role .carte-annonce { width: 54px; margin: -18px 0 -18px -2px; transform: rotate(-6deg); }
+.annonce-haut .chrono { width: 44px; height: 44px; }
+.annonce-haut .chrono .temps:empty + *, .annonce-haut .chrono:has(.temps:empty) { opacity: .0; }
+.obs-racine .obs-annonce { left: 50%; top: 118px; transform: translateX(-50%) scale(1.25); transform-origin: top center; max-width: 620px; }
+@media (max-width: 1200px) { .jeu .sous-titre { max-width: min(560px, calc(100vw - 2 * 330px)); } }
+@media (max-width: 820px) {
+  .jeu .sous-titre { display: block; left: 8px; right: 8px; top: 68px; transform: none; width: auto; max-width: none; }
+  .jeu .annonce-haut.tour-role .carte-annonce { width: 38px; margin: -6px 0; }
+  .annonce-haut .chrono { width: 36px; height: 36px; }
+}
