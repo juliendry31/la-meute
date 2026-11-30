@@ -1327,3 +1327,14 @@ body.nuit .annonce-haut .ico-annonce { background: linear-gradient(135deg, #8b6c
 @keyframes luciole { 0%, 100% { opacity: 0; transform: translate(0, 0); } 30% { opacity: .9; } 50% { transform: translate(24px, -30px); opacity: .5; } 75% { opacity: .85; transform: translate(-12px, -50px); } }
 body:not(.nuit) .lucioles { display: none; }
 .leger .lucioles { display: none; }
+
+/* ===== Pavés de la place (texture en perspective, fondue dans la peinture) ===== */
+.sol-paves { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; mix-blend-mode: soft-light; opacity: .85; }
+body.nuit .sol-paves { opacity: .7; }
+
+/* ===== Maire ===== */
+.joueur .etiquette-nom .maire-nom { font-style: normal; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 8px;
+  background: linear-gradient(180deg, #ffd96b, #e8a92e); color: #3a2304; margin-right: 2px; }
+.annonce-maire { border-color: rgba(255, 201, 64, .5); box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 60px rgba(255, 201, 64, .3); }
+.annonce-maire .echarpe { font-family: var(--titre); font-weight: 700; font-size: 15px; letter-spacing: .12em; text-transform: uppercase; padding: 3px 18px; border-radius: 6px;
+  background: linear-gradient(90deg, #2f5fd0, #f2f2f2 50%, #d63a3a); color: #1a1a1a; transform: rotate(-4deg); margin-top: -18px; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
