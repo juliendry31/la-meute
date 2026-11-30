@@ -454,6 +454,8 @@ app.get('/api/classement', async (req, res) => {
 });
 
 // ---------- Fichiers ----------
+app.use('/polices/grenze-gotisch', express.static(path.join(racine, 'node_modules/@fontsource/grenze-gotisch'), { maxAge: '7d' }));
+app.use('/polices/grenze', express.static(path.join(racine, 'node_modules/@fontsource/grenze'), { maxAge: '7d' }));
 app.use('/polices/fell-sc', express.static(path.join(racine, 'node_modules/@fontsource/im-fell-english-sc'), { maxAge: '7d' }));
 app.use('/polices/fell', express.static(path.join(racine, 'node_modules/@fontsource/im-fell-english'), { maxAge: '7d' }));
 app.use('/polices/alegreya', express.static(path.join(racine, 'node_modules/@fontsource/alegreya'), { maxAge: '7d' }));
