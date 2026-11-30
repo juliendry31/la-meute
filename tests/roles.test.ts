@@ -8,7 +8,7 @@ const tick = (s: number) => mock.timers.tick(s * 1000);
 
 // Partie à composition imposée, rôles attribués dans l'ordre demandé (j0, j1…)
 function partie(roles: string[], reglages = {}) {
-  const p = new Partie(membre(0), { dureeEtapeNuit: 10, dureeDebat: 20, dureeVote: 20, ...reglages }, busVide());
+  const p = new Partie(membre(0), { dureeEtapeNuit: 10, dureeDebat: 20, dureeVote: 20, maire: false, ...reglages }, busVide());
   for (let i = 1; i < roles.length; i++) p.entrer(membre(i));
   const compo: Record<string, number> = {};
   for (const r of roles) if (r !== 'villageois') compo[r] = (compo[r] || 0) + 1;
@@ -257,5 +257,111 @@ test("nuit : seuls les loups se parlent et se lisent ; la petite fille lit sans 
     p.agir('j0', 'mordre', 'j5');
     assert.equal(p.vue('j1').partie.joueurs.find(j => j.id === 'j0')!.choixLoup, 'j5', 'la meute voit les votes des loups');
     assert.equal(p.vue('j2').partie.joueurs.some(j => j.choixLoup), false);
+  } finally { mock.timers.reset(); }
+});
+
+// Passe le jour (aube, débat, vote sans voix, verdict) jusqu'à la nuit suivante
+const passerJour = () => { tick(DUREES_FIXES.aube); tick(20); tick(20); tick(DUREES_FIXES.verdict); };
+
+test('loup blanc : chasse avec la meute, dévore un loup la deuxième nuit, gagne seul', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['loupblanc', 'loup', 'villageois', 'villageois', 'villageois']);
+    assert.equal(p.etape, 'loups');
+    assert.equal(p.vue('j0').partie.action?.type, 'mordre', 'le loup blanc se réveille avec la meute');
+    assert.equal(p.vue('j1').partie.action!.cibles.includes('j0'), false, 'la meute ne peut pas le mordre');
+    p.agir('j0', 'mordre', 'j2'); p.agir('j1', 'mordre', 'j2'); finirEtape();
+    assert.equal(p.phase, 'aube', 'nuit 1 : pas d\'étape du loup blanc');
+    passerJour();
+    p.agir('j0', 'mordre', 'j3'); p.agir('j1', 'mordre', 'j3'); finirEtape();
+    assert.equal(p.etape, 'loupblanc');
+    assert.deepEqual(p.vue('j0').partie.action!.cibles, ['j1']);
+    p.agir('j0', 'devorer', 'j1'); finirEtape();
+    assert.equal(p.joueur('j1')!.vivant, false);
+    assert.equal(p.victoire(), null, 'il reste un villageois');
+  } finally { mock.timers.reset(); }
+});
+
+test('grand méchant loup : seconde victime tant qu\'aucun loup n\'est mort', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['gml', 'loup', 'villageois', 'villageois', 'villageois', 'villageois', 'villageois']);
+    p.agir('j0', 'mordre', 'j2'); p.agir('j1', 'mordre', 'j2'); finirEtape();
+    assert.equal(p.etape, 'gml');
+    assert.equal(p.vue('j0').partie.action!.cibles.includes('j2'), false);
+    p.agir('j0', 'devorer2', 'j3'); finirEtape();
+    assert.equal(p.joueur('j2')!.vivant, false); assert.equal(p.joueur('j3')!.vivant, false);
+  } finally { mock.timers.reset(); }
+});
+
+test('renard : flaire un loup parmi trois voisins, perd son flair sinon', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['renard', 'villageois', 'villageois', 'loup', 'villageois', 'villageois']);
+    assert.equal(p.etape, 'renard');
+    p.agir('j0', 'flairer', 'j2'); // j1, j2, j3 : un loup
+    assert.match(p.vue('j0').partie.secrets.at(-1).texte, /un loup se cache/);
+    finirEtape(); p.agir('j3', 'mordre', 'j5'); finirEtape(); passerJour();
+    assert.equal(p.etape, 'renard');
+    p.agir('j0', 'flairer', 'j0'); // j4, j0, j1 (j5 est mort) : aucun loup
+    assert.match(p.vue('j0').partie.secrets.at(-1).texte, /perds ton flair/);
+  } finally { mock.timers.reset(); }
+});
+
+test("montreur d'ours, bouc émissaire, chevalier, enfant sauvage", () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    // ours : son voisin j1 est un loup → l'ours grogne au matin
+    const p = partie(['ours', 'loup', 'villageois', 'villageois', 'villageois', 'villageois']);
+    p.agir('j1', 'mordre', 'j3'); finirEtape();
+    assert.ok(p.vue('j2').partie.messages.some(m => /grogne/.test(m.texte)));
+    // chevalier dévoré : le premier loup à sa gauche meurt à l'aube suivante
+    const q = partie(['chevalier', 'villageois', 'loup', 'villageois', 'loup', 'villageois', 'villageois']);
+    q.agir('j2', 'mordre', 'j0'); q.agir('j4', 'mordre', 'j0'); finirEtape();
+    assert.equal(q.joueur('j0')!.vivant, false);
+    passerJour();
+    q.agir('j2', 'mordre', 'j1'); q.agir('j4', 'mordre', 'j1'); finirEtape();
+    assert.equal(q.joueur('j2')!.vivant, false, 'tétanos');
+    // enfant sauvage : son modèle meurt, il devient loup
+    const r = partie(['enfant', 'villageois', 'loup', 'villageois', 'villageois', 'villageois']);
+    assert.equal(r.etape, 'enfant');
+    r.agir('j0', 'modele', 'j1'); finirEtape();
+    r.agir('j2', 'mordre', 'j1'); finirEtape();
+    assert.equal(r.joueur('j0')!.role, 'loup');
+    // bouc émissaire : égalité au vote → il est éliminé
+    const b = partie(['bouc', 'loup', 'villageois', 'villageois', 'villageois', 'villageois']);
+    b.agir('j1', 'mordre', 'j5'); finirEtape(); tick(DUREES_FIXES.aube); tick(20);
+    assert.equal(b.phase, 'vote');
+    b.agir('j2', 'voter', 'j3'); b.agir('j3', 'voter', 'j2'); tick(20);
+    assert.equal(b.joueur('j0')!.vivant, false);
+  } finally { mock.timers.reset(); }
+});
+
+test('maire : élu le premier jour, voix double, désigne son successeur en mourant', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const p = partie(['loup', 'villageois', 'villageois', 'villageois', 'villageois', 'villageois'], { maire: true });
+    p.agir('j0', 'mordre', 'j5'); finirEtape(); tick(DUREES_FIXES.aube);
+    assert.equal(p.phase, 'election');
+    for (const j of ['j0', 'j1', 'j2', 'j3', 'j4']) p.agir(j, 'elire', 'j1');
+    tick(2);
+    assert.equal(p.maire, 'j1'); assert.equal(p.phase, 'debat');
+    tick(20); // vote : le maire (j1) et j2 contre j0 ; j0, j3, j4 contre j2 → 3 voix contre 3, le maire compte double
+    p.agir('j1', 'voter', 'j0'); p.agir('j2', 'voter', 'j0'); p.agir('j0', 'voter', 'j2'); p.agir('j3', 'voter', 'j2');
+    tick(20);
+    assert.equal(p.joueur('j0')!.vivant, false, 'la voix du maire départage');
+    // nouvelle partie : le maire meurt, il choisit son successeur
+    const q = partie(['loup', 'villageois', 'villageois', 'villageois', 'villageois', 'villageois', 'villageois'], { maire: true });
+    q.agir('j0', 'mordre', 'j6'); finirEtape(); tick(DUREES_FIXES.aube);
+    for (const j of ['j0', 'j1', 'j2', 'j3', 'j4', 'j5']) q.agir(j, 'elire', 'j1');
+    tick(2); tick(20);
+    for (const j of ['j0', 'j2', 'j3', 'j4', 'j5']) q.agir(j, 'voter', 'j1');
+    tick(20);
+    assert.equal(q.joueur('j1')!.vivant, false);
+    tick(DUREES_FIXES.verdict);
+    assert.equal(q.phase, 'succession');
+    assert.equal(q.vue('j1').partie.action?.type, 'succeder');
+    q.agir('j1', 'succeder', 'j3');
+    assert.equal(q.maire, 'j3');
   } finally { mock.timers.reset(); }
 });

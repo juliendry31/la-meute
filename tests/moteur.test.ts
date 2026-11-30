@@ -10,7 +10,7 @@ const membre = (i: number) => ({ id: 'j' + i, nom: 'Joueur ' + i, avatar: null, 
 
 function nouvellePartie(n: number, reglages = {}) {
   const bus = busVide();
-  const p = new Partie(membre(0), { dureeEtapeNuit: 10, dureeDebat: 20, dureeVote: 20, ...reglages }, bus);
+  const p = new Partie(membre(0), { dureeEtapeNuit: 10, dureeDebat: 20, dureeVote: 20, maire: false, ...reglages }, bus);
   for (let i = 1; i < n; i++) p.entrer(membre(i));
   return { p, bus };
 }

@@ -47,7 +47,7 @@ try {
   const [hote, ...autres] = clients;
   etape('6 invités connectés');
 
-  const cr = await hote.emit('creer', { reglages: { nom: 'Test', dureeEtapeNuit: 6, dureeDebat: 10, dureeVote: 10, vocal: true } });
+  const cr = await hote.emit('creer', { reglages: { nom: 'Test', dureeEtapeNuit: 6, dureeDebat: 10, dureeVote: 10, vocal: true, maire: false } });
   assert.ok(cr.ok, cr.erreur);
   await hote.emit('rejoindre', { code: cr.code });
   await attendreQue(() => hote.vue?.partie.lien, 5000, 'vue hôte');
