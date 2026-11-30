@@ -50,8 +50,11 @@ export class Place {
     this.decor = document.querySelector('#fond .decor');
     this.lumiereDecor = this.decor?.querySelector('.lumiere-feu'); // remplacée par la lueur calée sur le feu
     if (this.lumiereDecor) this.lumiereDecor.style.display = 'none';
+    // Pavés : texture vue de dessus, posée en perspective sur le sol (dessinée une fois par mise en place)
+    this.sol = document.createElement('canvas'); this.sol.className = 'sol-paves';
+    this.texPaves = new Image(); this.texPaves.onload = () => this.dessinerSol(); this.texPaves.src = '/img/paves.png';
     this.lueur = document.createElement('div'); this.lueur.className = 'lueur-sol';
-    document.querySelector('#fond')?.append(this.lueur);
+    document.querySelector('#fond')?.append(this.sol, this.lueur);
 
     this.recadrer = this.recadrer.bind(this);
     this.ro = new ResizeObserver(this.recadrer); this.ro.observe(table);
@@ -244,8 +247,8 @@ export class Place {
     for (const [, e] of es) { e.gx = e.tx; e.gz = e.tz; }
     if (!this.salon || es.length < 2) return;
     const moi = typeof this.moi === 'function' ? this.moi() : this.moi;
-    const pas = 0.035;
-    for (let it = 0; it < 60; it++) {
+    const pas = 0.05;
+    for (let it = 0; it < 90; it++) {
       const bs = es.map(([id, e]) => this.boites(L, e.gx, e.gz, id));
       let bouge = false;
       const pousser = ([id, e], dx, dz = 0) => { if (id === moi) return; const b = this.borneMarche(e.gx + dx, e.gz + dz); e.gx = b.x; e.gz = b.z; bouge = true; };
@@ -402,6 +405,35 @@ export class Place {
     el.classList.toggle('vers-gauche', !!e.gauche);
   }
 
+  dessinerSol() {
+    const L = this.L, c = this.sol, img = this.texPaves;
+    if (!L || !c || !img.complete || !img.naturalWidth) return;
+    const W = innerWidth, H = innerHeight, r = Math.min(devicePixelRatio || 1, 1.5);
+    if (c.width !== Math.round(W * r) || c.height !== Math.round(H * r)) { c.width = Math.round(W * r); c.height = Math.round(H * r); }
+    const ctx = c.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height);
+    ctx.globalCompositeOperation = 'source-over';
+    const motif = ctx.createPattern(img, 'repeat'); if (!motif) return;
+    const K = img.naturalWidth / 1.1; // une texture (12 pavés) = 1,1 rayon de place
+    const RAYON = 1.75; // pavés jusqu'à 1,75 rayon du feu
+    const proj = (x, z) => { const Z = L.Zc - z; return { x: L.cx + L.f * x / Z, y: L.yh + L.f * L.Hc / Z, s: L.f / Z }; };
+    const yHaut = Math.max(L.yh + 3, proj(0, -RAYON).y), yBas = Math.min(H, proj(0, RAYON).y);
+    ctx.fillStyle = motif;
+    for (let y = Math.floor(yHaut); y < yBas; y++) {
+      const Z = L.f * L.Hc / (y + 0.5 - L.yh), z = L.Zc - Z, e = L.f / Z;
+      motif.setTransform(new DOMMatrix([r * e / K, 0, 0, r, r * L.cx, r * (y - z * K)]));
+      ctx.fillRect(0, y * r, c.width, r + 0.5);
+    }
+    // Fondu : un disque de pavés autour du feu, qui se perd doucement dans la peinture
+    const o = proj(0, 0), haut = proj(0, -RAYON).y, bas = yBas, rx = RAYON * o.s, ry = Math.max(1, (bas - haut) / 2);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.setTransform(r, 0, 0, r * ry / rx, r * o.x, r * (haut + bas) / 2);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.62, 'rgba(0,0,0,.9)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(-rx, -rx, 2 * rx, 2 * rx);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over';
+  }
+
   cadrerFeu() {
     const L = this.L;
     const p0 = this.projeter(0, 0);
@@ -460,6 +492,7 @@ export class Place {
           this.decor.classList.toggle('decale', decale);
         }
         this.cadrerFeu();
+        this.dessinerSol();
         for (const e of this.etats.values()) this.poser(e);
       }
     }
@@ -487,6 +520,7 @@ export class Place {
     this.L = { ...B, cx: m(A.cx, B.cx), yh: m(A.yh, B.yh), Zc: m(A.Zc, B.Zc), f: m(A.f, B.f), Hc: m(A.Hc, B.Hc), hp: m(A.hp, B.hp), decor: { dy: m(A.decor.dy, B.decor.dy), s: m(A.decor.s, B.decor.s) } };
     if (this.decor?.isConnected) this.decor.style.transform = `translateY(${this.L.decor.dy.toFixed(1)}px) scale(${this.L.decor.s.toFixed(4)})`;
     this.cadrerFeu();
+    if ((this._solT = (this._solT || 0) + 1) % 3 === 0 || k >= 1) this.dessinerSol();
     for (const st of this.etats.values()) this.poser(st);
     if (k >= 1) { this.L = B; this.travelling = null; }
   }
@@ -513,7 +547,7 @@ export class Place {
     this.table.removeEventListener('click', this.surClic);
     removeEventListener('keydown', this.surTouche); removeEventListener('keyup', this.surTouche); removeEventListener('blur', this.surFlou);
     this.feu?.detruire();
-    this.lueur.remove();
+    this.lueur.remove(); this.sol?.remove();
     if (this.decor) { this.decor.style.transform = ''; this.decor.classList.remove('decale'); }
     if (this.lumiereDecor) this.lumiereDecor.style.display = '';
     if (this.table.place === this) delete this.table.place;
