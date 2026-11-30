@@ -1,1 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="31" fill="#0d2230"/><g transform="translate(32 34) scale(.24) translate(-100 -132)"><polygon points="50,38 80,92 46,100" fill="#e6d7b5"/><polygon points="150,38 120,92 154,100" fill="#e6d7b5"/><polygon points="46,100 80,92 100,100 120,92 154,100 162,140 138,178 116,206 100,236 84,206 62,178 38,140" fill="#e6d7b5"/><polygon points="66,126 90,134 72,141" fill="#d9822b"/><polygon points="134,126 110,134 128,141" fill="#d9822b"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 0 132 132">
+<defs>
+<linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd884"/><stop offset=".5" stop-color="#ff9640"/><stop offset="1" stop-color="#d9481f"/></linearGradient>
+<linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3d72"/><stop offset=".7" stop-color="#121a38"/><stop offset="1" stop-color="#0b1022"/></linearGradient>
+<radialGradient id="l" cx=".4" cy=".36" r=".72"><stop offset="0" stop-color="#fff3cf"/><stop offset=".55" stop-color="#ffcd6a"/><stop offset="1" stop-color="#f28a2e"/></radialGradient>
+<clipPath id="e"><path d="M60 16L66 10C78 13 90 10 101 15L101 62C101 92 82 109 60 119C38 109 19 92 19 62L19 15C30 10 42 13 54 10Z"/></clipPath>
+<g id="w"><path d="M38 54Q38 66 33 74Q31 80 26 84Q30 85 32 86Q30 96 22 104Q26 105 28 107Q26 116 22 128L92 128Q87 118 89 108Q85 109 82 107Q86 99 86 90Q82 92 79 92Q82 84 80 76Q77 78 74 78Q74 68 78 56Z"/><path transform="translate(47 62) rotate(-42)" d="M-9 4Q-11-4-5-9L-7-27Q0-21 2-13L5-31Q11-22 13-13Q19-12 24-8Q37-6 50-6Q54-6.5 56-3.5Q57 0 53.5 1.2L37 4L48 6.5Q48 10 44 11Q36 13 30 14Q24 17 20 21Q19 18 17 18Q14 22 9 24Q9 21 7 20Z"/></g>
+</defs>
+<path d="M60 0L69 4C84 6 100 1 112 8L112 62C112 98 90 118 60 130C30 118 8 98 8 62L8 8C20 1 36 6 51 4Z" fill="#1a0c05"/>
+<path d="M60 4L68 7.5C82 9 97 5 108 11L108 62C108 95 87 114 60 125C33 114 12 95 12 62L12 11C23 5 38 9 52 7.5Z" fill="url(#r)"/>
+<path d="M60 16L66 10C78 13 90 10 101 15L101 62C101 92 82 109 60 119C38 109 19 92 19 62L19 15C30 10 42 13 54 10Z" fill="url(#c)" stroke="#1a0c05" stroke-width="2.5" stroke-linejoin="round"/>
+<g clip-path="url(#e)">
+<circle cx="73" cy="42" r="25" fill="url(#l)"/>
+<use href="#w" fill="#ffa54a" stroke="#ffa54a" stroke-width="2.6" stroke-linejoin="round"/>
+<use href="#w" fill="#140b10"/>
+<path transform="translate(47 62) rotate(-42)" d="M15-5Q19-8.5 24-6.5Q20-3 15-5Z" fill="#ffb547"/>
+</g>
+</svg>
