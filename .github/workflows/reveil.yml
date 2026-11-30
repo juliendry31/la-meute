@@ -1,0 +1,14 @@
+name: Garder le site réveillé
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  reveil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Appeler le site
+        run: curl -s -o /dev/null -w "%{http_code}\n" --max-time 90 https://la-meute-yuh3.onrender.com/ || true
