@@ -1,6 +1,7 @@
 // Garde-robe : éditeur du personnage (modale). Ouvert par window.ouvrirGarderobe().
-// Une ligne par catégorie (flèches gauche / droite), couleurs en pastilles,
-// éléments verrouillés grisés avec leur condition de déblocage.
+// À gauche, le grand aperçu animé ; à droite, des onglets (Corps, Cheveux, Visage, Tenue, Accessoires)
+// avec, pour chaque réglage, une grille de vignettes qui montrent le personnage avec l'élément choisi.
+// Les éléments verrouillés restent essayables, avec leur condition de déblocage.
 import { perso, apparenceComplete } from './perso.js';
 import * as G from './garderobe.js';
 import * as art from './art.js';
@@ -8,7 +9,6 @@ import * as sons from './sons.js';
 
 const CLE_LOCALE = 'lm_apparence';
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const chevron = (sens) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${sens < 0 ? 'M14.5 5.5 8 12l6.5 6.5' : 'M9.5 5.5 16 12l-6.5 6.5'}"/></svg>`;
 
 // Apparence choisie avant d'avoir un compte (accueil) : gardée dans le navigateur
 export function apparenceLocale() {
@@ -22,6 +22,25 @@ function toast(t, erreur = false) {
   z.append(d); setTimeout(() => d.remove(), 3800);
 }
 
+// Onglets et réglages qu'ils regroupent
+const ONGLETS = [
+  { id: 'corps', nom: 'Corps', cats: ['genre', 'peau'] },
+  { id: 'cheveux', nom: 'Cheveux', cats: ['coiffure', 'cheveux'] },
+  { id: 'visage', nom: 'Visage', cats: ['yeux', 'iris', 'pilosite', 'visage'] },
+  { id: 'tenue', nom: 'Tenue', cats: ['haut', 'couleurHaut', 'bas', 'couleurBas'] },
+  { id: 'accessoires', nom: 'Accessoires', cats: ['couvreChef', 'objet'] },
+];
+const LIBELLES = {
+  genre: 'Silhouette', peau: 'Teint', coiffure: 'Coupe', cheveux: 'Couleur', yeux: 'Forme des yeux', iris: 'Couleur des yeux',
+  pilosite: 'Pilosité', visage: 'Détails', haut: 'Haut', couleurHaut: 'Étoffe', bas: 'Bas', couleurBas: 'Teinte',
+  couvreChef: 'Couvre-chef', objet: 'Objet tenu',
+};
+// Cadrage des vignettes (viewBox dans le repère du personnage) : on montre la zone concernée
+const CADRES = {
+  genre: '6 -12 108 162', coiffure: '17 -1 86 86', yeux: '30 30 60 48', pilosite: '26 24 68 68', visage: '26 24 68 68',
+  haut: '16 64 88 88', bas: '20 84 80 66', couvreChef: '4 -26 112 112', objet: '-4 6 128 128',
+};
+
 const pastilleStyle = (e) => Array.isArray(e.c) ? `--c:${e.c[0]};--c2:${e.c[1]}` : `--c:${e.c};--c2:${e.c}`;
 
 export async function ouvrirGarderobe() {
@@ -31,134 +50,169 @@ export async function ouvrirGarderobe() {
   const id = moi?.id || 'moi';
   const initiale = moi ? (moi.apparence || apparenceComplete(moi.id)) : (apparenceLocale() || G.apparenceAleatoire({}));
   let a = { ...apparenceComplete(id, initiale) };
-  const verrouilles = () => G.CATEGORIES.flatMap(c => c.elements).filter(e => e.condition);
-  const nbLibres = verrouilles().filter(e => G.debloque(e, stats)).length;
+  let onglet = ONGLETS[0].id;
+  const verrouilles = G.CATEGORIES.flatMap(c => c.elements).filter(e => e.condition);
+  const nbLibres = verrouilles.filter(e => G.debloque(e, stats)).length;
 
   const f = document.createElement('div'); f.className = 'modale-fond garderobe-fond';
-  const lignes = G.CATEGORIES.filter(c => !c.sous).map(c => {
-    const sous = G.CATEGORIES.find(x => x.sous === c.id);
-    const pastilles = (cat) => `<div class="gr-pastilles" data-cat="${cat.id}" role="radiogroup" aria-label="${h(cat.nom)}">${cat.elements.map(e =>
-      `<button type="button" class="gr-pastille" data-v="${e.id}" title="${h(e.nom)}" aria-label="${h(e.nom)}" style="${pastilleStyle(e)}"></button>`).join('')}</div>`;
-    if (c.id === 'genre') return `<div class="gr-ligne gr-genre" data-cat="genre"><span class="gr-label">${h(c.nom)}</span>
-      <div class="gr-bascule">${c.elements.map(e => `<button type="button" data-v="${e.id}">${h(e.nom)}</button>`).join('')}<i class="gr-curseur"></i></div></div>`;
-    if (c.type === 'couleur') return `<div class="gr-ligne gr-seule" data-cat="${c.id}"><span class="gr-label">${h(c.nom)}</span>${pastilles(c)}</div>`;
-    return `<div class="gr-ligne" data-cat="${c.id}" tabindex="0">
-      <span class="gr-label">${h(c.nom)}</span>
-      <div class="gr-selecteur">
-        <button type="button" class="gr-fleche" data-d="-1" aria-label="Précédent">${chevron(-1)}</button>
-        <div class="gr-valeur"></div>
-        <button type="button" class="gr-fleche" data-d="1" aria-label="Suivant">${chevron(1)}</button>
-      </div>
-      ${sous ? pastilles(sous) : ''}</div>`;
-  }).join('');
-  f.innerHTML = `<div class="garderobe verre" role="dialog" aria-label="Mon personnage">
+  f.innerHTML = `<div class="garderobe" role="dialog" aria-modal="true" aria-label="Mon personnage">
     <button type="button" class="btn-ico gr-fermer" data-a="fermer" aria-label="Fermer">${art.icone('croix')}</button>
-    <div class="gr-scene">
-      <div class="gr-lueur"></div>
-      <div class="gr-podium"><div class="perso gr-apercu exp-coucou"></div><div class="gr-socle"></div></div>
-      <div class="gr-actions">
-        <button type="button" class="btn clair" data-a="hasard">${art.icone('des')} Aléatoire</button>
-        <button type="button" class="btn braise" data-a="ok">Enregistrer</button>
-      </div>
-    </div>
-    <div class="gr-reglages">
-      <div class="gr-entete"><h2>Mon personnage</h2><span class="gr-compteur" title="Éléments débloqués">${art.icone('cadenas')} ${nbLibres} / ${verrouilles().length}</span></div>
-      <div class="gr-lignes">${lignes}</div>
+    <section class="gr-scene">
+      <header class="gr-entete">
+        <h2>Mon personnage</h2>
+        <span class="gr-compteur" title="Éléments débloqués">${art.icone('cadenas')} ${nbLibres} / ${verrouilles.length}</span>
+      </header>
+      <div class="gr-estrade"><div class="gr-podium"><div class="gr-socle"></div><div class="perso gr-apercu exp-coucou"></div></div></div>
+    </section>
+    <section class="gr-reglages">
+      <nav class="gr-onglets" role="tablist" aria-label="Catégories">${ONGLETS.map(o =>
+        `<button type="button" role="tab" class="gr-onglet" data-o="${o.id}" id="gr-o-${o.id}" aria-controls="gr-panneau">${h(o.nom)}<i class="gr-alerte" aria-hidden="true">${art.icone('cadenas')}</i></button>`).join('')}<span class="gr-souligne" aria-hidden="true"></span></nav>
+      <div class="gr-panneau" id="gr-panneau" role="tabpanel"></div>
+    </section>
+    <div class="gr-actions">
+      <button type="button" class="btn gr-hasard" data-a="hasard">${art.icone('des')} Aléatoire</button>
+      <button type="button" class="btn braise gr-ok" data-a="ok">Enregistrer</button>
     </div>
   </div>`;
   document.body.append(f);
   const $ = (s) => f.querySelector(s);
   const apercu = $('.gr-apercu');
+  const panneau = $('.gr-panneau');
   setTimeout(() => apercu.classList.remove('exp-coucou'), 1600);
 
-  const indexDe = (cat) => G.PAR_CATEGORIE[cat].elements.findIndex(e => e.id === a[cat]);
   const elementsBloques = () => G.CATEGORIES.map(c => G.element(c.id, a[c.id])).filter(e => !G.debloque(e, stats));
+  const catBloquee = (cat) => !G.debloque(G.element(cat, a[cat]), stats);
 
+  // ----- Rendu -----
+  function vignette(cat, e) {
+    let essai = { ...a, [cat]: e.id };
+    if (cat !== 'objet') essai.objet = 'rien'; // l'objet tenu (halo de lanterne…) gênerait la lecture des autres vignettes
+    if (cat === 'bas' && G.estLong(a.haut)) essai = { ...essai, haut: 'tunique' }; // on montre quand même le bas
+    if (cat === 'genre' && e.id === 'femme') essai = { ...essai, pilosite: 'rien' };
+    const svg = perso(id, essai).replace('viewBox="0 -16 120 166"', `viewBox="${CADRES[cat]}"`).replace('class="perso-svg', 'class="perso-svg gr-mini');
+    const libre = G.debloque(e, stats);
+    const titre = libre ? e.nom : `${e.nom} : ${G.texteCondition(e.condition).toLowerCase()}`;
+    return `<button type="button" class="gr-vignette${libre ? '' : ' bloque'}${a[cat] === e.id ? ' actif' : ''}" role="radio" aria-checked="${a[cat] === e.id}" data-v="${e.id}" title="${h(titre)}" aria-label="${h(titre)}">
+      <span class="perso">${svg}</span>${cat === 'genre' ? `<span class="gr-legende">${h(e.nom)}</span>` : ''}${libre ? '' : `<i class="gr-cadenas">${art.icone('cadenas')}</i>`}</button>`;
+  }
+  function verrou(cat) {
+    const el = G.element(cat, a[cat]);
+    if (G.debloque(el, stats)) return '';
+    const pr = G.progression(el.condition, stats);
+    return `<div class="gr-verrou">${art.icone('cadenas')}<span><b>${h(el.nom)}</b> · ${h(G.texteCondition(el.condition))}</span>
+      <span class="gr-barre"><i style="width:${Math.round(pr.fait / pr.n * 100)}%"></i></span><em>${pr.fait} / ${pr.n}</em></div>`;
+  }
+  function section(catId) {
+    const cat = G.PAR_CATEGORIE[catId];
+    const el = G.element(catId, a[catId]);
+    const inactif = catId === 'bas' || catId === 'couleurBas' ? G.estLong(a.haut) : false;
+    const corps = cat.type === 'couleur'
+      ? `<div class="gr-pastilles">${cat.elements.map(e => `<button type="button" class="gr-pastille${a[catId] === e.id ? ' actif' : ''}" role="radio" aria-checked="${a[catId] === e.id}" data-v="${e.id}" title="${h(e.nom)}" aria-label="${h(e.nom)}" style="${pastilleStyle(e)}"></button>`).join('')}</div>`
+      : `<div class="gr-grille${catId === 'genre' ? ' gr-grille-genre' : ''}">${cat.elements.map(e => vignette(catId, e)).join('')}</div>`;
+    return `<div class="gr-section${inactif ? ' gr-inactif' : ''}${cat.type === 'couleur' ? ' gr-couleurs' : ''}" data-cat="${catId}" role="radiogroup" aria-label="${h(LIBELLES[catId])}">
+      <div class="gr-titre"><span>${h(LIBELLES[catId])}</span><b>${h(el.nom)}</b></div>${verrou(catId)}${corps}</div>`;
+  }
+  function majPanneau() {
+    const o = ONGLETS.find(x => x.id === onglet);
+    const haut = panneau.scrollTop;
+    panneau.innerHTML = o.cats.map(section).join('');
+    panneau.scrollTop = haut;
+  }
+  function majOnglets() {
+    f.querySelectorAll('.gr-onglet').forEach(b => {
+      const o = ONGLETS.find(x => x.id === b.dataset.o);
+      b.classList.toggle('actif', o.id === onglet);
+      b.setAttribute('aria-selected', o.id === onglet);
+      b.tabIndex = o.id === onglet ? 0 : -1;
+      b.classList.toggle('a-bloque', o.cats.some(catBloquee));
+    });
+    const actif = $('.gr-onglet.actif'), barre = $('.gr-souligne');
+    barre.style.width = actif.offsetWidth + 'px';
+    barre.style.transform = `translateX(${actif.offsetLeft}px)`;
+  }
   function majApercu(anim = true) {
+    const exp = [...apercu.classList].filter(c => c.startsWith('exp-'));
     apercu.innerHTML = perso(id, a);
     if (anim) { apercu.classList.remove('gr-pop'); void apercu.offsetWidth; apercu.classList.add('gr-pop'); }
-    apercu.classList.toggle('gr-verrouille', elementsBloques().length > 0);
+    exp.forEach(c => apercu.classList.add(c));
   }
-  function majLigne(cat, sens = 0) {
-    const ligne = f.querySelector(`.gr-ligne[data-cat="${cat}"]`);
-    if (cat === 'genre') {
-      ligne.querySelectorAll('[data-v]').forEach(b => b.classList.toggle('actif', b.dataset.v === a.genre));
-      ligne.querySelector('.gr-bascule').dataset.v = a.genre;
-      return;
-    }
-    if (ligne) {
-      const el = G.element(cat, a[cat]);
-      const libre = G.debloque(el, stats);
-      ligne.classList.toggle('gr-bloque', !libre);
-      if (cat === 'bas') ligne.classList.toggle('gr-inactif', G.estLong(a.haut));
-      const v = ligne.querySelector('.gr-valeur');
-      if (v) {
-        const pr = libre ? null : G.progression(el.condition, stats);
-        const n = G.PAR_CATEGORIE[cat].elements.length;
-        v.innerHTML = `<span class="gr-nom" style="--sens:${sens}">${!libre ? art.icone('cadenas') : ''}${h(el.nom)}</span>
-          ${libre ? `<span class="gr-points">${G.PAR_CATEGORIE[cat].elements.map((e, i) => `<i class="${i === indexDe(cat) ? 'on' : ''} ${G.debloque(e, stats) ? '' : 'ferme'}"></i>`).join('')}</span>`
-            : `<span class="gr-condition">${h(G.texteCondition(el.condition))}<b>${pr.fait} / ${pr.n}</b></span><span class="gr-barre"><i style="width:${Math.round(pr.fait / pr.n * 100)}%"></i></span>`}`;
-        v.title = `${indexDe(cat) + 1} / ${n}`;
-      }
-    }
-    f.querySelectorAll(`.gr-pastilles[data-cat="${cat}"] .gr-pastille`).forEach(b => b.classList.toggle('actif', b.dataset.v === a[cat]));
-  }
-  const toutMaj = () => { for (const c of G.CATEGORIES) majLigne(c.id); majApercu(); majBouton(); };
   function majBouton() {
     const bloques = elementsBloques();
     const b = $('[data-a=ok]');
     b.disabled = bloques.length > 0;
     b.innerHTML = bloques.length ? `${art.icone('cadenas')} Verrouillé` : 'Enregistrer';
   }
-  function changer(cat, val, sens = 0) {
+  const toutMaj = (anim = true) => { majPanneau(); majOnglets(); majApercu(anim); majBouton(); };
+
+  function changer(cat, val) {
     if (a[cat] === val) return;
     a = { ...a, [cat]: val };
-    majLigne(cat, sens);
-    if (cat === 'haut') majLigne('bas');
-    majApercu(); majBouton();
+    if (cat === 'genre' && val === 'femme' && a.pilosite !== 'rien') a.pilosite = 'rien';
+    toutMaj();
   }
   function decaler(cat, d) {
     const l = G.PAR_CATEGORIE[cat].elements;
-    const i = (indexDe(cat) + d + l.length) % l.length;
-    changer(cat, l[i].id, d);
+    const i = (l.findIndex(e => e.id === a[cat]) + d + l.length) % l.length;
+    changer(cat, l[i].id);
     sons.sonInterface('clic');
+    f.querySelector(`.gr-section[data-cat="${cat}"] [data-v="${l[i].id}"]`)?.focus();
   }
-  toutMaj();
+  function choisirOnglet(o, focus = false) {
+    if (o === onglet) return;
+    onglet = o; panneau.scrollTop = 0;
+    majPanneau(); majOnglets();
+    sons.sonInterface('clic');
+    if (focus) $(`.gr-onglet[data-o="${o}"]`).focus();
+  }
+  toutMaj(false);
+  requestAnimationFrame(majOnglets); // la largeur des onglets dépend des polices chargées
+  document.fonts?.ready.then(() => f.isConnected && majOnglets());
 
   // Le personnage s'anime de temps en temps (sans gêner la lecture)
   const EXPRESSIONS = ['exp-coucou', 'exp-rire', 'exp-louche', 'exp-choc'];
   const minuterie = setInterval(() => {
     if (apercu.className.includes('exp-')) return;
     const e = EXPRESSIONS[Math.floor(Math.random() * EXPRESSIONS.length)];
-    apercu.classList.add(e); setTimeout(() => apercu.classList.remove(e), 1500);
+    apercu.classList.add(e); setTimeout(() => apercu.classList.remove(e), e === 'exp-coucou' ? 1700 : 1500);
   }, 6500);
   const expression = (e, ms = 1400) => { EXPRESSIONS.forEach(x => apercu.classList.remove(x)); apercu.classList.add(e); setTimeout(() => apercu.classList.remove(e), ms); };
+  const auRedim = () => majOnglets();
+  addEventListener('resize', auRedim);
 
-  const fermer = () => { clearInterval(minuterie); removeEventListener('keydown', clavier); f.classList.add('gr-sortie'); setTimeout(() => f.remove(), 180); };
+  const fermer = () => { clearInterval(minuterie); removeEventListener('keydown', clavier); removeEventListener('resize', auRedim); f.classList.add('gr-sortie'); setTimeout(() => f.remove(), 180); };
   function clavier(e) {
-    if (e.key === 'Escape') fermer();
-    const ligne = document.activeElement?.closest?.('.gr-ligne[data-cat]');
-    if (ligne && f.contains(ligne) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); decaler(ligne.dataset.cat, e.key === 'ArrowLeft' ? -1 : 1); }
+    if (e.key === 'Escape') return fermer();
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const d = e.key === 'ArrowLeft' ? -1 : 1;
+    const ici = document.activeElement;
+    if (!ici || !f.contains(ici)) return;
+    if (ici.classList.contains('gr-onglet')) {
+      e.preventDefault();
+      const i = ONGLETS.findIndex(o => o.id === onglet);
+      return choisirOnglet(ONGLETS[(i + d + ONGLETS.length) % ONGLETS.length].id, true);
+    }
+    const sec = ici.closest('.gr-section[data-cat]');
+    if (sec) { e.preventDefault(); decaler(sec.dataset.cat, d); }
   }
   addEventListener('keydown', clavier);
 
   f.addEventListener('click', async (e) => {
     if (e.target === f) return fermer();
-    const fl = e.target.closest('.gr-fleche');
-    if (fl) return decaler(fl.closest('.gr-ligne').dataset.cat, +fl.dataset.d);
-    const pa = e.target.closest('.gr-pastille');
-    if (pa) { changer(pa.closest('.gr-pastilles').dataset.cat, pa.dataset.v); sons.sonInterface('clic'); return; }
-    const ge = e.target.closest('.gr-genre [data-v]');
-    if (ge) {
-      if (ge.dataset.v === 'femme' && a.pilosite !== 'rien') { a = { ...a, pilosite: 'rien' }; majLigne('pilosite'); }
-      changer('genre', ge.dataset.v); majLigne('genre'); sons.sonInterface('bascule'); return;
+    const og = e.target.closest('.gr-onglet');
+    if (og) return choisirOnglet(og.dataset.o);
+    const choix = e.target.closest('.gr-vignette, .gr-pastille');
+    if (choix) {
+      const cat = choix.closest('.gr-section').dataset.cat;
+      changer(cat, choix.dataset.v);
+      sons.sonInterface(cat === 'genre' ? 'bascule' : 'clic');
+      f.querySelector(`.gr-section[data-cat="${cat}"] [data-v="${choix.dataset.v}"]`)?.focus({ preventScroll: true });
+      return;
     }
     const act = e.target.closest('[data-a]')?.dataset.a;
     if (act === 'fermer') return fermer();
     if (act === 'hasard') {
       a = { ...apparenceComplete(id, G.apparenceAleatoire(stats)) };
-      for (const c of G.CATEGORIES) majLigne(c.id, 1);
-      majApercu(); majBouton(); expression('exp-rire');
+      toutMaj(); expression('exp-rire');
       return;
     }
     if (act === 'ok') {
@@ -176,8 +230,8 @@ export async function ouvrirGarderobe() {
           localStorage.setItem(CLE_LOCALE, JSON.stringify(a));
         }
         dispatchEvent(new CustomEvent('apparence', { detail: enregistree }));
-        expression('exp-coucou', 900);
-        setTimeout(fermer, 650);
+        expression('exp-coucou', 1100);
+        setTimeout(fermer, 900);
       } catch (err) { toast(err.message, true); bouton.disabled = false; }
     }
   });

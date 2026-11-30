@@ -25,6 +25,7 @@ const VITESSE = 0.8;             // rayons de place par seconde
 const BORDS = { g: 0.235, d: 0.765 }; // partie pavée entre les grands sapins du premier plan (fraction de la largeur peinte)
 const TOUCHES = { ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0] };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const PROFONDEURS = [0, 0.42, 0.5, 0.6, 0.75, 0.9, 1.05]; // salon bondé : caméra un peu plus haute, pas à pas
 
 export function webglDispo() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
@@ -43,7 +44,7 @@ export class Place {
     this.table = table; this.surSol = surSol; this.moi = moi; this.leger = leger;
     this.touches = new Set();
     this.etats = new Map(); this.n = 0; this.salon = false;
-    this.nuit = 0; this.nuitCible = 0; this.L = null; this.sale = true;
+    this.nuit = 0; this.nuitCible = 0; this.L = null; this.sale = true; this.genNoms = 0;
     table.classList.add('p25');
     table.place = this;
     this.feuSvg = table.querySelector('.feu-centre');
@@ -58,6 +59,9 @@ export class Place {
 
     this.recadrer = this.recadrer.bind(this);
     this.ro = new ResizeObserver(this.recadrer); this.ro.observe(table);
+    // polices chargées : étiquettes remesurées
+    this.surPolices = () => { if (!this.detruit) this.recadrer(); };
+    document.fonts?.ready.then(this.surPolices); document.fonts?.addEventListener?.('loadingdone', this.surPolices);
     addEventListener('resize', this.recadrer);
     this.surClic = (e) => this.clic(e);
     table.addEventListener('click', this.surClic);
@@ -95,7 +99,7 @@ export class Place {
   }
 
   // ---------- Caméra ----------
-  recadrer() { this.sale = true; }
+  recadrer() { this.sale = true; this.genNoms++; } // la mise en page change : les étiquettes sont remesurées
 
   calculer(echelle = 1, profond = 0) {
     const t = this.table, r = t.getBoundingClientRect();
@@ -163,7 +167,7 @@ export class Place {
   // Cherche la mise en place où personne n'est caché : taille des persos, profondeur du cercle, trouée derrière le feu
   mettreEnPlace() {
     const n = this.etats.size;
-    if (this.salon || n < 2) { const L = this.calculer(); if (L) L.trou = 0; return L; }
+    if (this.salon || n < 2) { const L = this.calculer(1, this.salon ? PROFONDEURS[this.profondSalon || 0] : 0); if (L) L.trou = 0; return L; }
     const t = this.table.getBoundingClientRect();
     const enHauteur = t.height > t.width * 0.85;
     const hauts = enHauteur ? [0.55, 0.75, 0.95, 0] : [0.5, 0.6, 0.42, 0]; // en partie on voit la place un peu plus du dessus
@@ -189,9 +193,7 @@ export class Place {
     const Z = L.Zc - z, s = L.f / L.Zc; // tous les persos ont la même taille (celle du centre de la place)
     const px = L.cx + L.f * x / Z, py = L.yh + L.f * L.Hc / Z;
     const h = L.hp * s, w = h / RATIO_PERSO, haut = py - w * PIED;
-    // taille des étiquettes mémorisée (relire le DOM des centaines de fois par calcul ferait ramer)
-    const st = this.etats.get(id); let t = st?.tailleNom;
-    if (!t || t.v !== st.el?.querySelector('.etiquette-nom')?.dataset.v) { const el = st?.el?.querySelector('.etiquette-nom'); t = { v: el?.dataset.v, w: el?.offsetWidth || 100, h: el?.offsetHeight || 24 }; if (st && el) st.tailleNom = t; }
+    const t = this.tailleNom(id);
     const lw = t.w * L.k, lh = t.h * L.k;
     return {
       x: px, y: py,
@@ -240,39 +242,238 @@ export class Place {
     return c;
   }
 
-  // Salon : les persos qui se cachent les uns les autres (ou derrière le feu) s'écartent un peu, à l'affichage seulement
-  ecarter() {
-    const L = this.L; if (!L) return;
-    const es = [...this.etats.entries()];
-    for (const [, e] of es) { e.gx = e.tx; e.gz = e.tz; }
-    if (!this.salon || es.length < 2) return;
-    const moi = typeof this.moi === 'function' ? this.moi() : this.moi;
-    const pas = 0.05;
-    for (let it = 0; it < 90; it++) {
-      const bs = es.map(([id, e]) => this.boites(L, e.gx, e.gz, id));
-      let bouge = false;
-      const pousser = ([id, e], dx, dz = 0) => { if (id === moi) return; const b = this.borneMarche(e.gx + dx, e.gz + dz); e.gx = b.x; e.gz = b.z; bouge = true; };
-      const dans = (p, r) => p[0] > r.l && p[0] < r.r && p[1] > r.t && p[1] < r.b;
-      const croise = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2;
-      for (let i = 0; i < es.length; i++) for (let j = 0; j < es.length; j++) {
-        if (i === j) continue;
-        const a = bs[i], b = bs[j];
-        const gene = (b.y > a.y && (dans(a.tete, b.perso) || dans(a.corps, b.perso) || croise(a.nom, b.nom))) || (j > i && croise(a.nom, b.nom));
-        if (!gene) continue;
-        // a (derrière) s'écarte sur le côté et recule d'un pas ; b (devant) s'écarte de l'autre côté
-        let sens = Math.sign(es[i][1].gx - es[j][1].gx) || (i < j ? -1 : 1);
-        if (es[j][0] === moi) pousser(es[i], sens * pas * 2, -pas);
-        else if (es[i][0] === moi) pousser(es[j], -sens * pas * 2, pas * 0.5);
-        else { pousser(es[i], sens * pas, -pas * 0.8); pousser(es[j], -sens * pas); }
-      }
-      // derrière le feu : on se décale sur le côté
-      const e = clamp(L.hp / 0.3, 0.55, 1.35);
-      for (let i = 0; i < es.length; i++) {
-        const [id, st] = es[i];
-        if (st.gz < 0 && Math.abs(st.gx) < 0.42 * e + 0.25 * L.hp / RATIO_PERSO) { pousser(es[i], (Math.sign(st.gx) || (i % 2 ? 1 : -1)) * pas); }
-      }
-      if (!bouge) break;
+  // Taille à l'écran de l'étiquette du pseudo : relue seulement quand son contenu ou la mise en page change
+  // (relire le DOM des centaines de fois par calcul ferait ramer)
+  tailleNom(id) {
+    const st = this.etats.get(id);
+    const el = st && (st.lab?.isConnected ? st.lab : (st.lab = st.el?.querySelector('.etiquette-nom')));
+    let t = st?.tailleNom;
+    if (!t || t.v !== el?.dataset.v || t.g !== this.genNoms) {
+      t = { v: el?.dataset.v, g: this.genNoms, w: el?.offsetWidth || 100, h: el?.offsetHeight || 24 };
+      if (el) st.tailleNom = t;
     }
+    return t;
+  }
+
+  // Zone du feu à l'écran qui cache un perso placé derrière : flammes du modèle, et toute la largeur utile du canevas 3D (ou du feu dessiné)
+  zoneFeu(L) {
+    const e = clamp(L.hp / 0.3, 0.55, 1.35);
+    const P = (x, z, y = 0) => { const Z = L.Zc - z; return [L.cx + L.f * x / Z, L.yh + L.f * (L.Hc - y) / Z]; };
+    const b = P(0, 0), s0 = L.f / L.Zc;
+    let l = P(-0.36 * e, 0)[0], r = P(0.36 * e, 0)[0], t = P(0, 0, 1.25 * e)[1];
+    if (this.feu) {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [x, y, zz] of [[-0.6, 0, -0.4], [0.6, 0, -0.4], [-0.6, 0, 0.4], [0.6, 0, 0.4], [-0.6, 1.5, 0], [0.6, 1.5, 0]]) {
+        const q = P(x * e, zz * e, y * e); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]);
+      }
+      const m = (x0 + x1) / 2, d = 0.33 * (x1 - x0);
+      l = Math.min(l, m - d); r = Math.max(r, m + d); t = Math.min(t, y0 + 0.08 * (y1 - y0));
+    } else {
+      const w = 0.62 * e * s0;
+      l = Math.min(l, b[0] - 0.33 * w); r = Math.max(r, b[0] + 0.33 * w); t = Math.min(t, b[1] - 0.78 * w);
+    }
+    return { l, r, t, b: b[1] };
+  }
+
+  // Points du sol où l'on peut se tenir (sur les pavés), à l'écran sur des rangées espacées de « pas » pixels
+  // (en commençant à yDevant, en remontant vers le fond), tous les dx pixels ; mémorisés tant que rien ne change
+  pointsLibres(L, yDevant, pas, dx) {
+    const cle = [L.cx, L.yh, L.Zc, L.f, L.Hc, L.hp, L.pave?.g, L.pave?.d, yDevant, pas, dx].map(v => (+v || 0).toFixed(2)).join();
+    const memo = (this._points ||= new Map());
+    if (memo.has(cle)) return memo.get(cle);
+    if (memo.size > 8) memo.clear();
+    const y0 = L.yh + L.f * L.Hc / (L.Zc + PLACE.max), y1 = Math.min(yDevant, L.yh + L.f * L.Hc / (L.Zc - PLACE.max));
+    const g = L.pave?.g ?? L.zone.l, d = L.pave?.d ?? L.zone.r;
+    const xs = [], zs = [], sxs = [], sys = [], rangs = [];
+    for (let y = y1; y >= y0; y -= pas) {
+      const Z = L.f * L.Hc / (y - L.yh), z = L.Zc - Z;
+      rangs.push(xs.length);
+      for (let sx = g; sx <= d; sx += dx) {
+        const x = (sx - L.cx) * Z / L.f;
+        const b = this.borneMarche(x, z, L);
+        if (Math.abs(b.x - x) < 1e-6 && Math.abs(b.z - z) < 1e-6) { xs.push(x); zs.push(z); sxs.push(sx); sys.push(y); }
+      }
+    }
+    rangs.push(xs.length);
+    // ordre « serré » : rangée par rangée depuis le devant, de gauche à droite (ou de droite à gauche)
+    const gd = [], dg = [];
+    for (let i = 0; i + 1 < rangs.length; i++) for (let k = rangs[i]; k < rangs[i + 1]; k++) { gd.push(k); dg.push(rangs[i + 1] - 1 - (k - rangs[i])); }
+    const r = { x: Float64Array.from(xs), z: Float64Array.from(zs), sx: Float64Array.from(sxs), sy: Float64Array.from(sys), gd, dg };
+    memo.set(cle, r); return r;
+  }
+
+  // Salon : chacun garde sa place si personne ne le cache (ni lui ne cache quelqu'un) ; sinon il s'affiche au point libre le plus proche.
+  // À l'affichage seulement (la position du serveur ne change pas) ; mon perso ne bouge jamais.
+  // Calcul fait seulement quand les positions (ou la caméra, ou les étiquettes) changent, et au plus ~8 fois par seconde.
+  ecarter(force = false) {
+    const es = [...this.etats.entries()];
+    const L = this.travelling?.vers || this.L;
+    if (!this.salon || es.length < 2 || !L) { for (const [, e] of es) { e.gx = e.tx; e.gz = e.tz; } this.aEcarter = false; this._cleEcart = null; return; }
+    const now = performance.now();
+    if (!force && now - (this._ecarteA || 0) < 120) { this.aEcarter = true; return; }
+    this.aEcarter = false;
+    const moi = typeof this.moi === 'function' ? this.moi() : this.moi;
+    const tailles = es.map(([id]) => this.tailleNom(id));
+    const obstacles = ['#bas-gauche > *', '.jeu .bouton-pret'].flatMap(q => [...document.querySelectorAll(q)])
+      .filter(el => el.offsetParent).map(el => el.getBoundingClientRect()).filter(b => b.width && b.height);
+    const cle = [L.cx, L.yh, L.Zc, L.f, L.Hc, L.hp, moi, this.genNoms].join() + '|' + es.map(([id, e], i) => id + ':' + e.tx + ',' + e.tz + ',' + tailles[i].w + 'x' + tailles[i].h).join(';') +
+      '|' + obstacles.map(o => [o.left, o.top, o.right, o.bottom].map(Math.round).join()).join(';');
+    if (cle === this._cleEcart) return;
+    this._cleEcart = cle; this._ecarteA = now;
+    // Chacun à sa place, ou au plus près ; si la place manque, la caméra monte un peu (place vue plus du dessus,
+    // persos de même taille), directement au premier niveau qui suffit ; en dernier recours, tout le monde se range en rangées serrées.
+    // Dès que la foule le permet, la caméra redescend.
+    const niv = this.profondSalon || 0, t0 = performance.now();
+    let mieux = null, choix = niv, LM = L;
+    // Déjà rangés en rangées serrées à cette hauteur de caméra : on essaie d'abord la même façon de ranger (calcul court)
+    const memo = this._memoEcart;
+    if (memo?.niv === niv && memo.variante) {
+      const r = this.placement(L, es, tailles, moi, obstacles, { unSeul: true });
+      if (!r.sansPlace.size) mieux = r;
+      else { const r2 = this.placement(L, es, tailles, moi, obstacles, { serre: true, prefere: memo.variante }); if (!r2.sansPlace.size) mieux = r2; }
+    }
+    mieux ||= this.placement(L, es, tailles, moi, obstacles);
+    if (mieux.sansPlace.size) {
+      const taille = (C) => C.hp * C.f / C.Zc;
+      const vues = [[niv, L]];
+      for (let n = niv + 1, avant = L; n < PROFONDEURS.length; n++) {
+        const Ln = this.calculer(1, PROFONDEURS[n]);
+        if (!Ln || taille(Ln) < taille(L) - 0.5) break; // la place ne monte plus sans rapetisser les persos
+        if (Math.abs(Ln.Zc - avant.Zc) < 1e-3 && Math.abs(Ln.yh - avant.yh) < 0.5) continue; // même vue
+        avant = Ln; vues.push([n, Ln]);
+      }
+      essais: for (const serre of [false, true]) for (const [n, Ln] of vues) {
+        if (!serre && n === niv) continue;
+        const r = this.placement(Ln, es, tailles, moi, obstacles, { serre });
+        if (r.sansPlace.size < mieux.sansPlace.size) { mieux = r; choix = n; LM = Ln; }
+        if (!mieux.sansPlace.size) break essais;
+      }
+      if (mieux.sansPlace.size) mieux = this.placement(LM, es, tailles, moi, obstacles, { finir: mieux });
+      if (choix !== niv) { this.profondSalon = choix; this.sale = true; }
+      // Toujours pas assez de place : les étiquettes des pseudos se font plus courtes (classe « foule »), et on recommence
+      if (mieux.sansPlace.size && !this.foule) { this.foule = true; this.table.classList.add('foule'); this.genNoms++; this._cleEcart = null; this.aEcarter = true; }
+    } else if (niv > 0) {
+      const L0 = this.calculer(1, PROFONDEURS[niv - 1]);
+      if (L0) { const r = this.placement(L0, es, tailles, moi, obstacles, { rapide: true }); if (!r.sansPlace.size) { mieux = r; this.profondSalon = niv - 1; this.sale = true; } }
+    }
+    for (const [id, e] of es) { const p = mieux.res.get(id) || { x: e.tx, z: e.tz }; e.gx = p.x; e.gz = p.z; }
+    this._memoEcart = { niv: this.profondSalon || 0, variante: mieux.variante };
+    this.sansPlace = mieux.sansPlace.size; this.dureeEcart = performance.now() - t0; // pour les tests
+  }
+
+  // Place chacun (salon) : même règles que compter ; rend { res: id -> {x, z}, sansPlace: indices sans place libre, ecart }
+  placement(L, es, tailles, moi, obstacles, opts = {}) {
+    const s0 = L.f / L.Zc, h = L.hp * s0, w = h / RATIO_PERSO, Zo = L.zone, F = this.zoneFeu(L);
+    const obs = obstacles.map(o => ({ l: o.left, r: o.right, t: o.top, b: o.bottom }));
+    // Boîtes à l'écran (mêmes règles que compter, avec la boîte entière du dessin du perso) ; t = taille de l'étiquette
+    const boite = (x, z, t) => { const Z = L.Zc - z; return boiteE(L.cx + L.f * x / Z, L.yh + L.f * L.Hc / Z, t); };
+    const boiteE = (px, py, t) => {
+      const haut = py - w * PIED, nt = py + 0.07 * w; // étiquette : marge de 2 % sous le dessin
+      const lw = t.w * L.k, lh = t.h * L.k;
+      return { x: px, y: py, pl: px - w * 0.5, pr: px + w * 0.5, pt: haut, pb: py + 0.05 * w, ty: haut + h * 0.22, cy: haut + h * 0.55, nl: px - lw / 2, nr: px + lw / 2, nt, nb: nt + lh };
+    };
+    const M = 1.5 * L.k; // marge de sécurité (arrondis du navigateur)
+    const dans = (x, y, r) => x > r.l - M && x < r.r + M && y > r.t - M && y < r.b + M;
+    const horsZone = (a) => { const nc = (a.nt + a.nb) / 2; return a.x < Zo.l + 4 || a.x > Zo.r - 4 || a.ty < Zo.t + 4 || nc > Zo.b + 6 || a.nl < Zo.l || a.nr > Zo.r; };
+    const sousBouton = (a) => { for (const o of obs) if (dans(a.x, a.ty, o) || dans(a.x, a.cy, o) || (Math.min(a.nr, o.r) > Math.max(a.nl, o.l) && Math.min(a.nb, o.b) > Math.max(a.nt, o.t))) return true; return false; };
+    const seul = (a) => horsZone(a) || (a.y < F.b && (dans(a.x, a.ty, F) || dans(a.x, a.cy, F))) || sousBouton(a); // hors zone, derrière le feu, sous un bouton
+    const derriere = (a, f) => { // a (derrière) est-il caché par f (devant) ?
+      if (f.y < a.y) return false;
+      const yn = (a.nt + a.nb) / 2, q = (a.nr - a.nl) * 0.3;
+      const P = (x, y) => x > f.pl - M && x < f.pr + M && y > f.pt - M && y < f.pb + M, N = (x, y) => x > f.nl - M && x < f.nr + M && y > f.nt - M && y < f.nb + M;
+      return P(a.x, a.ty) || P(a.x, a.cy) || P(a.x, yn) || P(a.x - q, yn) || P(a.x + q, yn) || N(a.x, a.ty) || N(a.x, a.cy);
+    };
+    const gene = (a, b) => (Math.min(a.nr, b.nr) - Math.max(a.nl, b.nl) > -M && Math.min(a.nb, b.nb) - Math.max(a.nt, b.nt) > -M) || derriere(a, b) || derriere(b, a);
+    const libre = (a, poses) => { for (const b of poses) if (gene(a, b)) return false; return true; };
+
+    // Rangées : assez espacées pour qu'un perso ne cache jamais la tête ou le corps de celui de la rangée de derrière,
+    // ni l'étiquette de celui de deux rangées derrière ; il ne reste qu'à se décaler sur le côté
+    const lh = Math.max(...tailles.map(t => t.h)) * L.k;
+    const pas = Math.max(0.77 * w + M, lh + M, (1.41 * w + lh / 2 + M) / 2) + 1;
+    const yDevant = Zo.b + 5 - 0.05 * w - lh / 2;
+    // Place dans l'ordre donné : chacun à sa place si elle est libre, sinon au point libre le plus proche.
+    // Ceux qui ne trouvent aucun point libre restent sur le côté ; avec « fin », ils prennent ensuite le point le moins gênant.
+    const placer = (ordre, pts, fin = false, serre = null) => {
+      const N = pts.x.length, d2 = new Float64Array(N);
+      const poses = [], res = new Map(), sansPlace = new Set(); let ecart = 0;
+      const distances = (v) => { for (let k = 0; k < N; k++) { const dx = pts.x[k] - v.x, dz = pts.z[k] - v.z; d2[k] = dx * dx + dz * dz; } };
+      for (const i of ordre) {
+        const [id, e] = es[i], t = tailles[i];
+        if (id === moi) { // moi : à ma place, sauf si un bouton de l'écran me cache (je m'affiche alors juste à côté)
+          let b = boite(e.tx, e.tz, t), p = { x: e.tx, z: e.tz };
+          if (sousBouton(b)) {
+            distances(p); let m = Infinity, km = -1;
+            for (let k = 0; k < N; k++) if (d2[k] < m) { const c = boiteE(pts.sx[k], pts.sy[k], t); if (!sousBouton(c) && !horsZone(c)) { m = d2[k]; km = k; } }
+            if (km >= 0) { p = { x: pts.x[km], z: pts.z[km] }; b = boite(p.x, p.z, t); }
+          }
+          poses.push(b); res.set(id, p); continue;
+        }
+        const v = this.borneMarche(e.tx, e.tz, L);
+        const b = boite(v.x, v.z, t);
+        if (!serre && !seul(b) && libre(b, poses)) { poses.push(b); res.set(id, v); continue; }
+        distances(v);
+        let pris = -1;
+        // serré : premier point libre en partant du devant de la place (rangées bien remplies) ; sinon les points les plus proches d'abord
+        if (serre) for (const k of pts[serre]) { const c = boiteE(pts.sx[k], pts.sy[k], t); if (!seul(c) && libre(c, poses)) { pris = k; poses.push(c); break; } }
+        else for (const r of [0.3, 0.6, 1.2, Infinity]) {
+          const proches = []; for (let k = 0; k < N; k++) if (d2[k] < r * r) proches.push(k);
+          proches.sort((a, c) => d2[a] - d2[c]);
+          for (const k of proches) { const c = boiteE(pts.sx[k], pts.sy[k], t); if (!seul(c) && libre(c, poses)) { pris = k; poses.push(c); break; } }
+          if (pris >= 0) break;
+        }
+        if (pris < 0) { sansPlace.add(i); res.set(id, v); continue; }
+        res.set(id, { x: pts.x[pris], z: pts.z[pris] }); ecart += d2[pris];
+      }
+      if (fin) for (const i of sansPlace) { // aucun point libre : le moins gênant
+        const [id, e] = es[i], t = tailles[i], v = this.borneMarche(e.tx, e.tz, L);
+        distances(v);
+        let pris = -1, mieux = Infinity;
+        for (let k = 0; k < N; k++) {
+          const c = boiteE(pts.sx[k], pts.sy[k], t); let n = seul(c) ? 3 : 0;
+          for (const o of poses) if (gene(c, o)) n++;
+          const sc = n * 100 + d2[k]; if (sc < mieux) { mieux = sc; pris = k; }
+        }
+        if (pris < 0) { poses.push(boite(v.x, v.z, t)); continue; }
+        poses.push(boiteE(pts.sx[pris], pts.sy[pris], t)); res.set(id, { x: pts.x[pris], z: pts.z[pris] });
+      }
+      return { res, sansPlace, ecart, ordre, pts };
+    };
+    // Ordre : moi d'abord, puis l'ordre d'arrivée (stable : quand quelqu'un bouge, ceux arrivés avant lui ne bougent pas)
+    const estMoi = (i) => es[i][0] === moi;
+    const ordre0 = es.map((_, i) => i).sort((a, b) => (estMoi(a) ? -1 : estMoi(b) ? 1 : (es[a][1].i ?? a) - (es[b][1].i ?? b)));
+    const dx = Math.max(2, w * 0.08);
+    // Résultat déjà choisi : ceux restés sans place prennent le point le moins gênant
+    if (opts.finir) return placer(opts.finir.ordre, opts.finir.pts, true, opts.finir.serre || null);
+    let mieux = null;
+    const garder = (r) => { if (!mieux || r.sansPlace.size < mieux.sansPlace.size || (r.sansPlace.size === mieux.sansPlace.size && r.ecart < mieux.ecart)) mieux = r; };
+    if (!opts.serre) {
+      // Essais : rangées calées sur le devant, puis décalées d'une demi-rangée ; à chaque fois, ceux restés sans place passent en premier
+      for (const decal of opts.unSeul ? [0] : opts.rapide ? [0, 0.5] : [0, 0.5, 0.25, 0.75]) {
+        const pts = this.pointsLibres(L, yDevant - decal * pas, pas, dx);
+        let ordre = ordre0;
+        for (let essai = 0; essai < (opts.unSeul ? 1 : opts.rapide ? 2 : 3); essai++) {
+          const r = placer(ordre, pts); garder(r);
+          if (!r.sansPlace.size) break;
+          const sp = r.sansPlace;
+          ordre = [...ordre.filter(estMoi), ...ordre.filter(i => sp.has(i)), ...ordre.filter(i => !estMoi(i) && !sp.has(i))];
+        }
+        if (!mieux.sansPlace.size) break;
+      }
+    } else {
+      // Foule : tout le monde (sauf moi) se range en rangées serrées depuis le devant, les plus grandes étiquettes d'abord ou dans l'ordre d'arrivée,
+      // rangées bien espacées ou rapprochées (alors on se glisse entre ceux de devant)
+      const larges = [...ordre0.filter(estMoi), ...ordre0.filter(i => !estMoi(i)).sort((a, b) => tailles[b].w - tailles[a].w)];
+      const variantes = [];
+      for (const p of [0, 1]) for (const decal of [0, 0.5]) for (const o of [0, 1]) for (const sens of ['gd', 'dg']) variantes.push({ p, decal, o, sens });
+      const pref = opts.prefere && variantes.find(v => ['p', 'decal', 'o', 'sens'].every(c => v[c] === opts.prefere[c]));
+      for (const v of pref ? [pref, ...variantes.filter(x => x !== pref)] : variantes) {
+        const p = v.p ? lh + M + 1 : pas;
+        const r = placer(v.o ? ordre0 : larges, this.pointsLibres(L, yDevant - v.decal * p, p, dx), false, v.sens); r.serre = v.sens; r.variante = v; garder(r);
+        if (!mieux.sansPlace.size) break;
+      }
+    }
+    if (this.debug) this._dbg = { boite, gene, seul, tailles, es, mieux };
+    return mieux;
   }
 
   projeter(x, z, y = 0) {
@@ -288,8 +489,8 @@ export class Place {
   }
 
   // Point où l'on peut marcher : autour du feu, sur les pavés, jamais sous les sapins du bord
-  borneMarche(x, z) {
-    let b = borner(x, z); const L = this.L; if (!L?.pave) return b;
+  borneMarche(x, z, L = this.L) {
+    let b = borner(x, z); if (!L?.pave) return b;
     for (let i = 0; i < 2; i++) {
       const Z = L.Zc - b.z, sx = L.cx + L.f * b.x / Z;
       const marge = 0.5 * L.hp * (L.f / L.Zc) / RATIO_PERSO; // demi-largeur d'un perso (même taille partout)
@@ -304,7 +505,10 @@ export class Place {
   maj(joueurs, { phase, nuit }) {
     this.salon = phase === 'lobby';
     this.nuitCible = nuit;
-    if (joueurs.length !== this.n) { this.n = joueurs.length; this.sale = true; }
+    if (joueurs.length !== this.n) {
+      if (joueurs.length < this.n && this.foule) { this.foule = false; this.table.classList.remove('foule'); this.genNoms++; } // moins de monde : étiquettes normales
+      this.n = joueurs.length; this.sale = true;
+    }
     const vus = new Set();
     joueurs.forEach((j, i) => {
       vus.add(j.id);
@@ -314,14 +518,17 @@ export class Place {
       if (!e) { e = { x: c.x, z: c.z, tx: c.x, tz: c.z, gx: c.x, gz: c.z, gauche: false }; this.etats.set(j.id, e); }
       e.i = i;
       if (e.el !== el) {
-        e.el = el;
+        e.el = el; e.lab = null;
         if (el && !el.querySelector('.ombre-sol')) el.insertAdjacentHTML('afterbegin', '<div class="ombre-portee"></div><div class="ombre-sol"></div>');
       }
       if (!(e.local && performance.now() - e.local < 1500)) { e.tx = c.x; e.tz = c.z; }
       e.mort = !j.vivant;
     });
     for (const id of [...this.etats.keys()]) if (!vus.has(id)) this.etats.delete(id);
-    if (this.salon !== this._salonAvant) { this._salonAvant = this.salon; this.sale = true; }
+    if (this.salon !== this._salonAvant) {
+      this._salonAvant = this.salon; this.sale = true; this.profondSalon = 0;
+      if (this.foule) { this.foule = false; this.table.classList.remove('foule'); this.genNoms++; }
+    }
     this.ecarter();
   }
 
@@ -479,13 +686,14 @@ export class Place {
         const trouAvant = this.L?.trou;
         // Passage du salon à la partie : la caméra se lève doucement au lieu de sauter
         if (this.L && this._modeCam !== undefined && this._modeCam !== this.salon) this.travelling = { de: this.L, vers: L, t0: now, d: 1800 };
+        else if (this.salon && this.L && (this.L.profond || 0) !== (L.profond || 0)) this.travelling = { de: this.L, vers: L, t0: now, d: 900 }; // salon bondé : la caméra monte (ou redescend) doucement
         else if (this.travelling) this.travelling.vers = L; // la zone a encore bougé pendant le mouvement : on vise la nouvelle mise en place
         this._modeCam = this.salon;
         this.L = L; this.sale = false;
         if (!this.salon) {
           const n = this.etats.size;
           for (const e of this.etats.values()) { const c = placeJeu(e.i ?? 0, n, L.trou || 0); e.tx = e.gx = c.x; e.tz = e.gz = c.z; if (trouAvant === undefined) { e.x = c.x; e.z = c.z; } }
-        } else this.ecarter();
+        } else this.ecarter(true);
         if (this.decor?.isConnected) {
           const decale = L.decor.s !== 1 || !!L.decor.dy;
           this.decor.style.transform = decale ? `translateY(${L.decor.dy.toFixed(1)}px) scale(${L.decor.s.toFixed(4)})` : '';
@@ -498,6 +706,7 @@ export class Place {
     }
     if (!this.L) return;
     if (this.travelling) this.avancerTravelling(now);
+    if (this.aEcarter) this.ecarter();
     this.clavier(dt);
     for (const e of this.etats.values()) {
       const bouge = this.marcher(e, dt);
@@ -543,6 +752,7 @@ export class Place {
     this.detruit = true;
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
+    document.fonts?.removeEventListener?.('loadingdone', this.surPolices);
     removeEventListener('resize', this.recadrer);
     this.table.removeEventListener('click', this.surClic);
     removeEventListener('keydown', this.surTouche); removeEventListener('keyup', this.surTouche); removeEventListener('blur', this.surFlou);
@@ -550,6 +760,7 @@ export class Place {
     this.lueur.remove(); this.sol?.remove();
     if (this.decor) { this.decor.style.transform = ''; this.decor.classList.remove('decale'); }
     if (this.lumiereDecor) this.lumiereDecor.style.display = '';
+    this.table.classList.remove('foule');
     if (this.table.place === this) delete this.table.place;
   }
 }

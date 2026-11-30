@@ -186,6 +186,36 @@ const FORMES_YEUX = {
   tombants: { rx: 5.4, ry: 5, iris: 3.9, lid: (x, d) => `M${x - 6.4 * d} 59.4 Q${x - 1 * d} 54.4 ${x + 6 * d} 57.2` },
 };
 
+// ---------- Bras articulés ----------
+// Dessinés pour le bras droit de l'image (le gauche en est le miroir), en pose « bras le long du corps ».
+// Épaule, coude et poignet sont de vrais pivots (groupes translate → rotation CSS → translate inverse) :
+// les rotations ne dépendent donc ni de la boîte englobante ni de l'objet tenu.
+// Contours d'abord, remplissages ensuite : l'articulation du coude reste sans couture quel que soit l'angle.
+const EPAULE = [77.5, 95], COUDE = [86.5, 107.5], POIGNET = [86.5, 119];
+const MIROIR = 'matrix(-1 0 0 1 120 0)';
+const pivot = (p, cls, contenu) => `<g transform="translate(${p[0]} ${p[1]})"><g class="${cls}"><g transform="translate(${-p[0]} ${-p[1]})">${contenu}</g></g></g>`;
+function bras(cote, o) {
+  const { manche, ombre, peau, motif, derriere = '', dessus = '', salue } = o;
+  const [ex, ey] = EPAULE, [cx, cy] = COUDE, [px, py] = POIGNET;
+  const hautD = `M${ex} ${ey} Q${ex + 5.5} ${ey + 5} ${cx} ${cy}`, avantD = `M${cx} ${cy} L${px} ${py}`;
+  const trait = (d, w, c, extra = '') => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round"${extra}/>`;
+  const doigts = [[82.6, 126.6, 81.3, 131.4], [85.2, 127.6, 84.8, 133.4], [87.9, 127.6, 88.4, 133.2], [90.3, 126.6, 91.6, 131.4], [91.4, 122.6, 95.6, 120.6]]
+    .map(([x1, y1, x2, y2]) => `M${x1} ${y1} L${x2} ${y2}`);
+  const mainOuverte = `<g class="main-ouverte"><ellipse cx="${px}" cy="124" rx="5.6" ry="5" fill="${peau}" stroke="${TRAIT}" stroke-width="2"/>`
+    + doigts.map(d => trait(d, 6, TRAIT) + trait(d, 2.8, peau)).join('')
+    + `<ellipse cx="${px}" cy="124" rx="4.7" ry="4.1" fill="${peau}"/><path d="M83.6 124.6 Q86.5 126.6 89.4 124.6" fill="none" stroke="${TRAIT}" stroke-opacity=".28" stroke-width="1.2" stroke-linecap="round"/></g>`;
+  const mainFermee = `<path class="main-fermee" fill="${peau}" stroke="${TRAIT}" stroke-width="2.2" stroke-linejoin="round" d="M91.5 120 Q92 128 86.5 128.5 Q81 128 81 121.5 Q86 124 91.5 120 Z"/>`;
+  const avant = (contenu) => pivot(COUDE, 'avant-bras', contenu);
+  const corps = pivot(EPAULE, 'haut-bras',
+    (derriere ? avant(derriere) : '')
+    + trait(hautD, 15.4, TRAIT) + avant(trait(avantD, 15.4, TRAIT))
+    + trait(hautD, 11, manche) + (motif ? trait(hautD, 11, motif) : '')
+    + avant(trait(avantD, 11, manche) + (motif ? trait(avantD, 11, motif) : '')
+      + `<path fill="${ombre}" opacity=".6" d="M81 114 H92 V119 A5.5 5.5 0 0 1 81 119 Z"/>`
+      + dessus + pivot(POIGNET, 'main', mainFermee + (salue ? mainOuverte : ''))));
+  return `<g class="bras-${cote} bras${salue ? ' salue' : ''}">${cote === 'g' ? `<g transform="${MIROIR}">${corps}</g>` : corps}</g>`;
+}
+
 function zigzag(x1, x2, y, n, amp) {
   const pas = (x2 - x1) / n; let d = '';
   for (let i = 1; i <= n; i++) d += ` L${(x2 - pas * (i - .5)).toFixed(1)} ${y + amp} L${(x2 - pas * i).toFixed(1)} ${y}`;
@@ -242,8 +272,12 @@ export function perso(id, apparence) {
     : '';
   const pans = t.haut === 'manteau' ? `<path fill="${tenue}" ${s} d="M38 122 L33 152 Q45 155 57 153 L58 126 Z"/><path fill="${tenueOmbre}" ${s} d="M82 122 L87 152 Q75 155 63 153 L62 126 Z"/>` : '';
   const hautChapeau = HAUTEUR_CHAPEAU[t.couvreChef] || 0;
+  // Le perso salue (coucou) et désigne (vise) avec sa main libre : la gauche si la droite tient un objet.
+  const objD = objetDroite(t.objet), objG = objetGauche(t.objet);
+  const salutGauche = !!objD;
+  const brasCommun = { manche, ombre: tenueOmbre, peau: t.peauC, motif: t.haut === 'cotte' ? `url(#${u}m)` : '' };
   // Proportions plus « héroïques » : tête un peu plus petite, buste et jambes allongés.
-  return `<svg class="perso-svg ${femme ? 'femme' : 'homme'}" viewBox="0 -16 120 166" style="--d:${t.delai}" aria-hidden="true">
+  return `<svg class="perso-svg ${femme ? 'femme' : 'homme'} ${salutGauche ? 'salut-g' : 'salut-d'}" viewBox="0 -16 120 166" style="--d:${t.delai}" aria-hidden="true">
   <defs>
     <radialGradient id="${u}v" cx=".38" cy=".32" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".25"/></radialGradient>
     <linearGradient id="${u}t" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity=".14"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".32"/></linearGradient>
@@ -251,7 +285,7 @@ export function perso(id, apparence) {
   </defs>
   <g class="tombe"><path fill="#8a93a3" ${s} d="M40 146 V100 Q40 80 60 80 Q80 80 80 100 V146 Z"/><path fill="#6c7484" d="M70 84 Q80 90 80 100 V146 H72 V100 Q72 90 70 84 Z"/><path d="M60 94 V120 M50 102 H70" stroke="#4b5260" stroke-width="4" stroke-linecap="round"/><path d="M36 146 Q44 138 50 146 M70 146 Q78 138 84 146" fill="#4f8a43" stroke="${TRAIT}" stroke-width="1.6"/></g>
   <ellipse class="ombre" cx="60" cy="144" rx="28" ry="5.5" fill="rgba(0,0,0,.4)"/>
-  <g class="corps">
+  <g transform="translate(60 145)"><g class="corps"><g transform="translate(-60 -145)">
     ${derriere}
     <g class="jambes">
       ${jambes}
@@ -260,15 +294,15 @@ export function perso(id, apparence) {
     </g>
     <g transform="translate(0 -14)">
       ${pans}
-      <g class="bras-g"><path fill="${manche}" ${s} d="M40 90 Q29 100 28 116 Q28 122 34 122 Q38 122 39 116 Q40 104 46 96 Z"/>${t.haut === 'cotte' ? `<path fill="url(#${u}m)" d="M40 90 Q29 100 28 116 Q28 122 34 122 Q38 122 39 116 Q40 104 46 96 Z"/>` : ''}<path fill="${tenueOmbre}" opacity=".6" d="M29 112 Q29 118 34 119 Q38 119 39 114 L39 112 Q34 114 29 112 Z"/>${objetGauche(t.objet)}<path fill="${t.peauC}" ${s} d="M28.5 120 Q28 128 33.5 128.5 Q39 128 39 121.5 Q34 124 28.5 120 Z"/></g>
-      <g class="bras-d">${objetDroite(t.objet)}<path fill="${manche}" ${s} d="M80 90 Q91 100 92 116 Q92 122 86 122 Q82 122 81 116 Q80 104 74 96 Z"/>${t.haut === 'cotte' ? `<path fill="url(#${u}m)" d="M80 90 Q91 100 92 116 Q92 122 86 122 Q82 122 81 116 Q80 104 74 96 Z"/>` : ''}<path fill="${tenueOmbre}" opacity=".6" d="M91 112 Q91 118 86 119 Q82 119 81 114 L81 112 Q86 114 91 112 Z"/><path fill="${t.peauC}" ${s} d="M91.5 120 Q92 128 86.5 128.5 Q81 128 81 121.5 Q86 124 91.5 120 Z"/></g>
+      ${bras('g', { ...brasCommun, dessus: objG ? `<g transform="${MIROIR}">${objG}</g>` : '', salue: salutGauche })}
+      ${bras('d', { ...brasCommun, derriere: objD, salue: !salutGauche })}
       <path class="torse" fill="${torseCouleur}" ${s} d="${torseD}"/>
       <path fill="url(#${u}t)" d="${torseD}"/>
       <path d="M47 100 Q46 114 48 130 M72 102 Q74 116 72 130" fill="none" stroke="${tenueOmbre}" stroke-width="1.8" stroke-linecap="round" opacity=".8"/>
       ${habit}
       ${ceinture ? `<path fill="#4a2f20" ${fin} d="M${bx1} ${by} Q60 ${by + 4} ${bx2} ${by} L${bx2 + .3} ${by + 7} Q60 ${by + 11} ${bx1 - .3} ${by + 7} Z"/><rect x="55.5" y="${by + .5}" width="9" height="8.5" rx="2.2" fill="#d9b04f" ${fin}/><rect x="58" y="${by + 3}" width="4" height="3.4" rx="1" fill="#4a2f20"/>` : ''}
       ${bourse ? `<path fill="#6e4528" ${fin} d="M68 ${by + 8} h9 v8 q0 3 -3 3 h-3 q-3 0 -3 -3 z"/><path d="M68 ${by + 10.5} h9" stroke="${TRAIT}" stroke-width="1.4"/>` : ''}
-      <g class="tete"><g transform="translate(6 9) scale(.9)">
+      <g transform="translate(60 88)"><g class="tete"><g transform="translate(-54 -79) scale(.9)">
         ${c.arriere && cache !== 'tout' ? c.arriere : ''}
         ${cache === 'tout' ? couvreChef(t.couvreChef, t.tenue) : ''}
         <path fill="${t.peauC}" ${s} d="M54 80 L54 92 Q60 95 66 92 L66 80 Z"/>
@@ -301,9 +335,9 @@ export function perso(id, apparence) {
         ${t.visage === 'lunettes' ? visage('lunettes') : ''}
         <g class="couronne"${hautChapeau ? ` transform="translate(0 ${-hautChapeau})"` : ''}><path fill="#e2b93f" ${s} d="M42 26 L45 7 L53.5 17 L60 3 L66.5 17 L75 7 L78 26 Q60 29 42 26 Z"/><path d="M44 22 Q60 25 76 22" stroke="#a87e12" stroke-width="2" fill="none"/><circle cx="60" cy="15" r="2.6" fill="#c8323f" ${fin}/></g>
         <ellipse class="halo" cx="60" cy="${16 - hautChapeau}" rx="20" ry="5" fill="none" stroke="#fff3b0" stroke-width="3"/>
-      </g></g>
+      </g></g></g>
     </g>
-  </g>
+  </g></g></g>
   <g class="zzz" fill="#d9e6ff" font-family="Fredoka, sans-serif" font-weight="700" stroke="${TRAIT}" stroke-width="1" paint-order="stroke"><text x="90" y="20" font-size="15">z</text><text x="98" y="8" font-size="12">z</text><text x="104" y="-2" font-size="9">z</text></g>
   <g class="ondes" fill="none" stroke="#ffd36b" stroke-width="3" stroke-linecap="round"><path d="M98 34 Q104 44 98 54"/><path d="M105 28 Q114 44 105 60"/></g>
 </svg>`;
