@@ -2,7 +2,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { createServer } from 'node:http';
 import { Server, Socket } from 'socket.io';
-import { randomBytes, createHash, scrypt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, createHash, createHmac, scrypt, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import QRCode from 'qrcode';
@@ -99,6 +99,26 @@ async function moiRapide(req: express.Request) {
   return u;
 }
 const oublierSession = (jeton?: string) => { if (jeton) cacheSessions.delete(jeton); };
+
+// ---------- Lien OBS permanent : lié au compte, il suit la partie où l'on se trouve ----------
+const SECRET_OBS = process.env.OBS_SECRET || process.env.DATABASE_URL || 'la-meute-obs';
+const signatureObs = (id: string) => createHmac('sha256', SECRET_OBS).update('obs:' + id).digest('base64url').slice(0, 16);
+const jetonObs = (id: string) => `${id}.${signatureObs(id)}`;
+const cleObsDe = (u: { id: string; discord_id?: string | null; google_id?: string | null }) => u.discord_id ? 'd' + u.discord_id : u.google_id ? 'g' + u.google_id : u.id;
+const comptesObs = new Map<string, string>(); // clé OBS → identifiant du compte actuel
+function idDeJetonObs(jeton: string): string | null {
+  const i = String(jeton || '').lastIndexOf('.'); if (i < 1) return null;
+  const id = jeton.slice(0, i), sig = jeton.slice(i + 1);
+  const attendu = signatureObs(id);
+  return sig.length === attendu.length && timingSafeEqual(Buffer.from(sig), Buffer.from(attendu)) ? id : null;
+}
+app.get('/api/obs-perso', async (req, res) => {
+  const u = await db.utilisateurDeSession(req.cookies[COOKIE]);
+  if (!u) return res.status(401).json({ erreur: 'Connecte-toi pour avoir ton lien OBS.' });
+  comptesObs.set(cleObsDe(u), u.id);
+  res.json({ url: `${PUBLIC_URL_OBS(req)}/obs-perso/${jetonObs(cleObsDe(u))}` });
+});
+const PUBLIC_URL_OBS = (req: express.Request) => (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
 
 // ---------- Authentification ----------
 
@@ -206,16 +226,36 @@ app.post('/api/deconnexion', async (req, res) => {
 });
 
 // ----- OAuth (Discord et Google) : même principe, code d'autorisation + état anti-falsification -----
-const etatsOAuth = new Map<string, { suite: string; expire: number }>();
+const etatsOAuth = new Map<string, { suite: string; expire: number; nonce?: string }>();
 const suiteSure = (s: unknown) => { const v = String(s || '/'); return /^\/[A-Za-z0-9/_\-?=&]*$/.test(v) && !v.startsWith('//') ? v : '/'; };
 const urlRetourDiscord = () => `${config.urlPublique}/auth/discord/retour`;
 const urlRetourGoogle = () => `${config.urlPublique}/auth/google/retour`;
-function nouvelEtat(req: express.Request, res: express.Response) {
+function nouvelEtat(req: express.Request, res: express.Response, nonce?: string) {
   const etat = randomBytes(18).toString('base64url');
-  etatsOAuth.set(etat, { suite: suiteSure(req.query.suite), expire: Date.now() + 10 * 60_000 });
+  etatsOAuth.set(etat, { suite: suiteSure(req.query.suite), expire: Date.now() + 10 * 60_000, nonce });
   for (const [k, v] of etatsOAuth) if (v.expire < Date.now()) etatsOAuth.delete(k);
   res.cookie('lm_etat', etat, { ...optionsCookie(), maxAge: 10 * 60_000 });
   return etat;
+}
+// Flux implicite (sans clé secrète) : le jeton revient dans le fragment de l'adresse ; une petite page le renvoie au serveur
+function lireEtatJeton(req: express.Request) {
+  const etat = String(req.body?.state || '');
+  const info = etatsOAuth.get(etat);
+  etatsOAuth.delete(etat);
+  return info && info.expire >= Date.now() && req.cookies.lm_etat === etat ? info : null;
+}
+const pageFragment = (cible: string) => `<!doctype html><meta charset="utf-8"><title>Connexion…</title><body style="background:#0b0d1c;color:#eee;font-family:sans-serif;display:grid;place-items:center;height:100vh">Connexion…<script src="/js/retour-oauth.js" data-cible="${cible}"></script>`;
+async function connecterDiscord(req: express.Request, res: express.Response, access_token: string) {
+  const r = await fetch('https://discord.com/api/users/@me', { headers: { Authorization: `Bearer ${access_token}` } });
+  if (!r.ok) throw new Error('profil ' + r.status);
+  const d = await r.json() as { id: string; username: string; global_name: string | null };
+  const nomDiscord = pseudoExterne(d.global_name || d.username, String(d.id));
+  const identifiant = pseudoInterdit(d.username) ? null : String(d.username).slice(0, 32);
+  const actuel = await db.utilisateurDeSession(req.cookies[COOKIE]);
+  const u = await db.upsertDiscord({ discord_id: d.id, discord_nom: identifiant || nomDiscord, nom_affiche: nomDiscord }, actuel?.id);
+  niveaux.delete(u.id); oublierSession(req.cookies[COOKIE]);
+  res.clearCookie('lm_etat', { path: '/' });
+  res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie());
 }
 function lireEtat(req: express.Request) {
   const etat = String(req.query.state || '');
@@ -227,11 +267,18 @@ function lireEtat(req: express.Request) {
 app.get('/auth/discord', (req, res) => {
   if (!config.discord) return res.redirect('/?erreur=discord-non-configure');
   if (!limite('dc:' + ipDe(req), 15, 60_000)) return res.status(429).send('Trop de tentatives.');
-  const p = new URLSearchParams({ client_id: config.discord.id, response_type: 'code', redirect_uri: urlRetourDiscord(), scope: 'identify', state: nouvelEtat(req, res), prompt: 'none' });
+  const p = new URLSearchParams({ client_id: config.discord.id, response_type: config.discord.secret ? 'code' : 'token', redirect_uri: urlRetourDiscord(), scope: 'identify', state: nouvelEtat(req, res), prompt: 'none' });
   res.redirect('https://discord.com/oauth2/authorize?' + p);
 });
 
+app.post('/auth/discord/jeton', async (req, res) => {
+  const info = lireEtatJeton(req);
+  if (!config.discord || !info || !req.body?.access_token) return res.json({ suite: '/?erreur=discord' });
+  try { await connecterDiscord(req, res, String(req.body.access_token)); res.json({ suite: info.suite }); }
+  catch (e) { console.error('[discord]', (e as Error).message); res.json({ suite: '/?erreur=discord' }); }
+});
 app.get('/auth/discord/retour', async (req, res) => {
+  if (!req.query.code && !req.query.error) return res.send(pageFragment('/auth/discord/jeton')); // flux implicite
   const info = lireEtat(req);
   if (!config.discord || !info) return res.redirect('/?erreur=discord');
   try {
@@ -284,11 +331,31 @@ app.post('/api/discord/dissocier', async (req, res) => {
 app.get('/auth/google', (req, res) => {
   if (!config.google) return res.redirect('/?erreur=google-non-configure');
   if (!limite('gg:' + ipDe(req), 15, 60_000)) return res.status(429).send('Trop de tentatives.');
-  const p = new URLSearchParams({ client_id: config.google.id, response_type: 'code', redirect_uri: urlRetourGoogle(), scope: 'openid email profile', state: nouvelEtat(req, res), prompt: 'select_account' });
+  const nonce = randomBytes(16).toString('base64url');
+  const p = new URLSearchParams({ client_id: config.google.id, response_type: config.google.secret ? 'code' : 'id_token', redirect_uri: urlRetourGoogle(), scope: 'openid email profile', state: nouvelEtat(req, res, nonce), prompt: 'select_account', nonce });
   res.redirect('https://accounts.google.com/o/oauth2/v2/auth?' + p);
 });
 
+app.post('/auth/google/jeton', async (req, res) => {
+  const info = lireEtatJeton(req);
+  if (!config.google || !info || !req.body?.id_token) return res.json({ suite: '/?erreur=google' });
+  try {
+    // Jeton d'identité signé par Google : vérifié auprès de Google (destinataire, émetteur, nonce, expiration)
+    const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(String(req.body.id_token)));
+    if (!r.ok) throw new Error('jeton ' + r.status);
+    const d = await r.json() as { aud: string; iss: string; sub: string; nonce?: string; exp: string; name?: string; given_name?: string; email?: string; email_verified?: string | boolean };
+    if (d.aud !== config.google.id || !['accounts.google.com', 'https://accounts.google.com'].includes(d.iss) || d.nonce !== info.nonce || Number(d.exp) * 1000 < Date.now()) throw new Error('jeton invalide');
+    const nom = pseudoExterne(d.given_name || d.name || '', String(d.sub));
+    const email = d.email && (d.email_verified === true || d.email_verified === 'true') ? d.email.toLowerCase() : null;
+    const actuel = await db.utilisateurDeSession(req.cookies[COOKIE]);
+    const u = await db.upsertGoogle({ google_id: String(d.sub), email, nom }, actuel?.id);
+    niveaux.delete(u.id); oublierSession(req.cookies[COOKIE]);
+    res.clearCookie('lm_etat', { path: '/' });
+    res.cookie(COOKIE, await db.creerSession(u.id), optionsCookie()).json({ suite: info.suite });
+  } catch (e) { console.error('[google]', (e as Error).message); res.json({ suite: '/?erreur=google' }); }
+});
 app.get('/auth/google/retour', async (req, res) => {
+  if (!req.query.code && !req.query.error) return res.send(pageFragment('/auth/google/jeton')); // flux implicite
   const info = lireEtat(req);
   if (!config.google || !info) return res.redirect('/?erreur=google');
   try {
@@ -397,7 +464,7 @@ app.use('/lib/three', express.static(path.join(racine, 'node_modules/three'), { 
 app.use('/lib/three-fire', express.static(path.join(racine, 'node_modules/@wolffo/three-fire/dist'), { maxAge: '7d' }));
 app.use(express.static(path.join(racine, 'public'), { index: false, maxAge: 0 }));
 const page = (_req: express.Request, res: express.Response) => res.sendFile(path.join(racine, 'public/index.html'));
-for (const r of ['/', '/join/:lien', '/partie/:code', '/obs/:code', '/prive/:code', '/classement', '/profil', '/profil/:id']) app.get(r, page);
+for (const r of ['/', '/join/:lien', '/partie/:code', '/obs/:code', '/obs-perso/:jeton', '/prive/:code', '/classement', '/profil', '/profil/:id']) app.get(r, page);
 
 // ---------- Temps réel ----------
 
@@ -409,6 +476,7 @@ io.use(async (socket, next) => {
   try {
     const u = await db.utilisateurDeSession(decodeURIComponent(lireCookie(socket.handshake.headers.cookie, COOKIE) || ''));
     socket.data.u = u ? publicUtilisateur(u) : null;
+    if (u) { socket.data.cleObs = cleObsDe(u); comptesObs.set(socket.data.cleObs, u.id); }
     if (u) socket.data.niveau = await niveauDe(u.id);
   } catch (e) { console.error('[session]', e); socket.data.u = null; }
   next();
@@ -521,6 +589,17 @@ io.on('connection', (socket) => {
     socket.emit('etat-public', p.vuePublique());
   });
 
+  // Overlay OBS permanent : suit automatiquement la partie du compte
+  sur(socket, 'obs-perso', ({ jeton }) => {
+    const cle = idDeJetonObs(String(jeton || ''));
+    if (!cle) throw new ErreurJeu('Lien OBS invalide.');
+    socket.join('obsu:' + cle);
+    const id = comptesObs.get(cle) || cle;
+    const p = [...parties.values()].find(x => x.joueur(id)) || [...parties.values()].find(x => x.statut(id) !== 'aucun');
+    if (p) { socket.join('obs:' + p.code); socket.emit('obs-code', { code: p.code }); socket.emit('etat-public', p.vuePublique()); }
+    else socket.emit('obs-code', { code: null });
+  });
+
   if (!u) return; // le reste exige d'être connecté (invité ou Discord)
   socket.join('u:' + u.id);
 
@@ -542,6 +621,11 @@ io.on('connection', (socket) => {
     socket.data.code = p.code;
     socket.data.prive = !!prive;
     socket.join('p:' + p.code);
+    // Les overlays OBS permanents de ce compte passent sur cette partie
+    const salleObs = 'obsu:' + (socket.data.cleObs || u.id);
+    if (ancienne && ancienne !== p) io.in(salleObs).socketsLeave('obs:' + ancienne.code);
+    io.in(salleObs).socketsJoin('obs:' + p.code);
+    io.to(salleObs).emit('obs-code', { code: p.code });
     diffuser(p);
     return { statut, code: p.code };
   });

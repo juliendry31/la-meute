@@ -14,8 +14,9 @@ const e = process.env;
 export const config = {
   port: Number(e.PORT || 3000),
   urlPublique: (e.PUBLIC_URL || e.RENDER_EXTERNAL_URL || `http://localhost:${e.PORT || 3000}`).replace(/\/$/, ''),
-  discord: e.DISCORD_CLIENT_ID && e.DISCORD_CLIENT_SECRET ? { id: e.DISCORD_CLIENT_ID, secret: e.DISCORD_CLIENT_SECRET } : null,
-  google: e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET ? { id: e.GOOGLE_CLIENT_ID, secret: e.GOOGLE_CLIENT_SECRET } : null,
+  // La clé secrète est facultative : sans elle, la connexion passe par le flux implicite (identifiant public seulement)
+  discord: e.DISCORD_CLIENT_ID ? { id: e.DISCORD_CLIENT_ID, secret: e.DISCORD_CLIENT_SECRET || '' } : null,
+  google: e.GOOGLE_CLIENT_ID ? { id: e.GOOGLE_CLIENT_ID, secret: e.GOOGLE_CLIENT_SECRET || '' } : null,
   // Serveurs ICE pour le vocal. Le STUN public suffit pour la plupart des connexions ;
   // un serveur TURN (gratuit chez Cloudflare ou Metered) aide les réseaux les plus fermés.
   ice: [
