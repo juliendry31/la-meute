@@ -123,6 +123,7 @@ async function route() {
   }
   let m;
   if ((m = p.match(/^\/obs\/([A-Z0-9]+)/i))) return pageObs(m[1].toUpperCase(), params);
+  if ((m = p.match(/^\/obs-perso\/([\w.-]+)/))) return pageObs(null, params, m[1]);
   if ((m = p.match(/^\/prive\/([A-Z0-9]+)/i))) return pagePrive(m[1].toUpperCase(), params.get('t'));
   if (!document.querySelector('#fond .decor')) $('#fond').innerHTML = art.scene();
   // Hors d'une partie, on recharge le compte (niveau, stats) à chaque page : ça sert aussi de signal de présence.
@@ -1104,7 +1105,7 @@ function majRassemblement() {
       ${p.lienActif ? `<button class="btn mini clair" data-h="revoquer">${art.icone('ban')} Désactiver le lien</button>` : ''}</div>
     <h4 class="sous-titre-panneau">${art.icone('ecran')} Mode Streamer</h4>
     <p class="explication-streamer">Sur ton stream, les viewers voient le village, les annonces et le chat du jour, mais jamais ton rôle, tes cartes ni la meute. La nuit, tout ce qui pourrait te trahir disparaît de l'écran OBS.</p>
-    <div class="boutons-acces"><button class="btn mini" data-h="obs">${art.icone('lien')} Lien OBS 16:9</button>
+    <div class="boutons-acces"><button class="btn mini braise" data-h="obs-perso" title="Un seul lien à mettre dans OBS : il suit automatiquement ta partie">${art.icone('lien')} Mon lien OBS permanent</button><button class="btn mini" data-h="obs">${art.icone('lien')} Lien OBS 16:9</button>
       <button class="btn mini clair" data-h="obs-transp">Lien OBS transparent</button>
       <button class="btn mini clair" data-h="tel">${art.icone('tel')} Écran privé</button></div>`;
 
@@ -1159,6 +1160,7 @@ function majRassemblement() {
     if (act === 'regenerer') { await faire('hote', { action: 'regenerer' }); return toast('Nouveau lien créé. L\'ancien ne fonctionne plus.'); }
     if (act === 'revoquer') return faire('hote', { action: 'revoquer' });
     if (act === 'tirer') { const x = await faire('hote', { action: 'tirer', n: E.tirage || 1 }); if (x.ok) toast(`${x.tires} joueur(s) tiré(s) au sort !`); return; }
+    if (act === 'obs-perso') { const r = await api('/api/obs-perso').catch(e => { toast(e.message, true); return null; }); if (!r) return; await navigator.clipboard.writeText(r.url).catch(() => {}); return toast('Lien OBS permanent copié. Mets-le une seule fois dans OBS (Source navigateur 1920×1080) : il suivra toutes tes parties.'); }
     if (act === 'obs' || act === 'obs-transp') { await navigator.clipboard.writeText(`${location.origin}/obs/${p.code}?cle=${p.cleObs}${act === 'obs-transp' ? '&fond=transparent' : ''}`).catch(() => {}); return toast('Lien OBS copié. Ajoute-le comme « Source navigateur » en 1920×1080.'); }
     if (act === 'tel') return modaleTelephone();
     if (act === 'lancer') return faire('hote', { action: 'lancer' });
@@ -1499,7 +1501,7 @@ async function modaleReglages() {
 }
 
 // ================= Overlay OBS =================
-function pageObs(code, params) {
+function pageObs(code, params, jetonPerso = null) {
   E.mode = 'obs'; E.code = code; E.sonObs = params.get('son') === '1';
   const transparent = params.get('fond') === 'transparent';
   document.body.className = 'obs jour' + (transparent ? ' transparent' : '');
@@ -1510,7 +1512,16 @@ function pageObs(code, params) {
   addEventListener('resize', ajuster); ajuster();
   E.place?.detruire(); E.place = transparent ? null : new Place($('#table'));
   const s = connecterSocket();
-  s.on('connect', () => s.emit('obs', { code, cle: params.get('cle') }, (r) => { if (!r?.ok) app.innerHTML = `<p style="color:#fff;padding:20px">${h(r?.erreur || 'Lien OBS invalide')}</p>`; }));
+  const erreurObs = (r) => { if (!r?.ok) app.innerHTML = `<p style="color:#fff;padding:20px">${h(r?.erreur || 'Lien OBS invalide')}</p>`; };
+  if (jetonPerso) {
+    // Lien permanent : le serveur indique la partie du streamer, et la change quand il en rejoint une autre
+    s.off('obs-code'); s.on('obs-code', ({ code: c }) => {
+      if (c === E.code) return;
+      E.code = c; E.publique = null; E.hudCle = null; E.debutPhase = { cle: null, t: 0 }; E.finFermee = false;
+      $('.fin-ecran')?.remove(); $$('#table .joueur').forEach(el => el.remove()); $('#enseigne').innerHTML = '';
+    });
+    s.on('connect', () => s.emit('obs-perso', { jeton: jetonPerso }, erreurObs));
+  } else s.on('connect', () => s.emit('obs', { code, cle: params.get('cle') }, erreurObs));
   boucleTemps();
   api('/api/moi').then(r => { E.roles = r.roles; });
 }
