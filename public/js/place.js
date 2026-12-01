@@ -6,10 +6,17 @@
 
 export const PLACE = { min: 0.3, max: 1.08 }; // mêmes bornes que le serveur (server/engine/game.ts)
 // Placement en partie : tout le cercle sauf une trouée derrière le feu (demi-angle « trou », en radians)
-export const placeJeu = (i, n, trou = 0) => {
-  if (!trou) return placeCercle(i, n);
-  const a = Math.PI * 1.5 + trou + ((i + 0.5) / Math.max(1, n)) * (Math.PI * 2 - 2 * trou);
-  return { x: Math.cos(a), z: Math.sin(a) };
+// « double » : beaucoup de monde, un joueur sur deux se tient un pas plus près du feu (deux rangs en quinconce)
+// Vue en perspective, les joueurs des côtés se retrouvent presque les uns derrière les autres :
+// à partir de 10 joueurs, on les espace un peu plus sur les côtés (et un peu moins devant / au fond).
+const etaler = (a, n) => n >= 10 ? a + (n >= 14 ? 0.08 : 0.17) * Math.sin(2 * a) : a;
+export const placeJeu = (i, n, trou = 0, double = false) => {
+  const r = double && i % 2 ? (typeof double === 'number' ? double : 0.74) : 1;
+  let a;
+  if (!trou) { const d = n % 2 ? 0.25 : 0.5; a = Math.PI / 2 + ((i + d) / Math.max(1, n)) * Math.PI * 2; }
+  else a = Math.PI * 1.5 + trou + ((i + 0.5) / Math.max(1, n)) * (Math.PI * 2 - 2 * trou);
+  a = etaler(a, n);
+  return { x: Math.cos(a) * r, z: Math.sin(a) * r };
 };
 export const placeCercle = (i, n) => {
   // Décalage pour que personne ne se tienne pile derrière le feu (ni pile devant) : demi-cran si pair, quart de cran si impair
@@ -108,8 +115,8 @@ export class Place {
     const k = r.width / t.offsetWidth;
     const n = Math.max(this.n, 5);
     const zl = r.left, zr = r.right, zt = r.top, zb = r.bottom, zw = r.width, zh = r.height;
-    const fN = n <= 6 ? 1 : n <= 9 ? 0.9 : n <= 12 ? 0.8 : 0.72;
-    const Tf0 = clamp(Math.min(zh * 0.3, zw * 0.19), 64 * k, 215 * k) * fN; // hauteur d'un perso au premier rang (taille normale)
+    const fN = n <= 6 ? 1 : n <= 9 ? 0.92 : n <= 12 ? 0.84 : 0.78;
+    const Tf0 = clamp(Math.min(zh * 0.3, zw * 0.19), 64 * k, 165 * k) * fN; // hauteur d'un perso au premier rang (taille normale)
     let Tf = Tf0 * echelle; // persos réduits si besoin, le cercle garde sa largeur
     const yf = zb - clamp(zh * 0.06, 22 * k, 42 * k);                      // pieds du premier rang (étiquette dessous)
     // Décor peint (couverture de l'écran)
@@ -173,19 +180,29 @@ export class Place {
     const hauts = enHauteur ? [0.55, 0.75, 0.95, 0] : [0.5, 0.6, 0.42, 0]; // en partie on voit la place un peu plus du dessus
     const obstacles = ['#bas-gauche .ma-carte', '#bas-gauche .commandes-voix', '#cote', '.jeu .consigne', '#enseigne .hud-phase', '.jeu .sous-titre']
       .map(q => document.querySelector(q)).filter(el => el && el.offsetParent).map(el => el.getBoundingClientRect()).filter(b => b.width && b.height);
-    let meilleur = null;
-    for (let ech = 1; ech >= 0.4; ech *= 0.92) {
-      for (const haut of hauts) {
-        const L = this.calculer(ech, haut); if (!L) return null;
-        for (const trou of [0, 0.3, 0.45, 0.6, 0.75, 0.9]) {
-          L.trou = trou;
-          const c = this.conflits(L, trou, obstacles);
-          if (!meilleur || c < meilleur.c) meilleur = { L, c };
-          if (!c) return L;
+    const doubles = [0]; // toujours un seul cercle autour du feu
+    const chercher = (min) => {
+      let meilleur = null;
+      for (let ech = 1; ech >= min; ech *= 0.92) {
+        for (const haut of hauts) {
+          const L = this.calculer(ech, haut); if (!L) return null;
+          for (const double of doubles) for (const trou of [0, 0.3, 0.45, 0.6, 0.75, 0.9]) {
+            const c = this.conflits(L, trou, obstacles, double);
+            if (!meilleur || c < meilleur.c) meilleur = { L: { ...L, trou, double }, c };
+            if (!c) return meilleur;
+          }
         }
       }
-    }
-    return meilleur.L;
+      return meilleur;
+    };
+    // D'abord avec les pseudos entiers, sans trop rapetisser les persos ; sinon pseudos raccourcis (classe « foule ») ; sinon le moins pire
+    if (this.foule) { this.foule = false; this.table.classList.remove('foule'); this.genNoms++; }
+    let m = chercher(0.74); if (!m) return null;
+    if (!m.c) return m.L;
+    this.foule = true; this.table.classList.add('foule'); this.genNoms++;
+    const m2 = chercher(0.58); if (!m2) return null;
+    if (m2.c >= m.c && m.L.echelle >= m2.L.echelle) { this.foule = false; this.table.classList.remove('foule'); this.genNoms++; return m.L; }
+    return m2.L;
   }
 
   // Boîtes à l'écran d'un perso posé en (x, z) : silhouette, points tête/corps, étiquette du pseudo
@@ -195,17 +212,48 @@ export class Place {
     const h = L.hp * s, w = h / RATIO_PERSO, haut = py - w * PIED;
     const t = this.tailleNom(id);
     const lw = t.w * L.k, lh = t.h * L.k;
+    // Petite carte de rôle à droite du perso (loups entre eux, morts) : elle compte comme le perso
+    const carte = this.etats.get(id)?.el?.querySelector('.carte-j')?.firstElementChild;
+    const cw = carte ? Math.min(Math.max(24 * L.k, w * 0.42), 46 * L.k) : 0;
     return {
       x: px, y: py,
-      perso: { l: px - w * 0.44, r: px + w * 0.44, t: haut + h * 0.04, b: py },
+      perso: { l: px - w * 0.48, r: carte ? px + w * 0.3 + cw * 1.1 : px + w * 0.48, t: haut - h * 0.06, b: py }, // chapeaux et cheveux dépassent un peu en haut
       tete: [px, haut + h * 0.22], corps: [px, haut + h * 0.55],
       nom: { l: px - lw / 2, r: px + lw / 2, t: py + 0.05 * w, b: py + 0.05 * w + lh },
     };
   }
 
-  conflits(L, trou, obstacles = []) {
+  // En partie, s'il reste un pseudo caché ou collé à un autre, on décale juste son étiquette (le perso reste à sa place)
+  decalerNoms(L) {
+    const es = [...this.etats.values()];
+    for (const e of es) e.ndx = e.ndy = 0;
+    const n = es.length; if (n < 2) return;
+    const obstacles = ['#bas-gauche .ma-carte', '#bas-gauche .commandes-voix', '#cote', '.jeu .consigne', '#enseigne .hud-phase', '.jeu .sous-titre']
+      .map(q => document.querySelector(q)).filter(el => el && el.offsetParent).map(el => el.getBoundingClientRect()).filter(b => b.width && b.height);
+    const ids = [...this.etats.keys()];
+    const bs = ids.map((id, i) => { const c = placeJeu(i, n, L.trou || 0, L.double || 0); return this.boites(L, c.x, c.z, id); });
+    let total = this.compter(L, bs, obstacles);
+    if (!total) return;
+    const bouger = (b, dx, dy) => { b.nom = { l: b.nom.l + dx, r: b.nom.r + dx, t: b.nom.t + dy, b: b.nom.b + dy }; };
+    for (let passe = 0; passe < 3 && total; passe++) {
+      for (let i = 0; i < n && total; i++) {
+        const b = bs[i], w = b.nom.r - b.nom.l, h = b.nom.b - b.nom.t;
+        let mieux = null;
+        for (const [fx, fy] of [[0.3, 0], [-0.3, 0], [0, 0.7], [0.55, 0], [-0.55, 0], [0.3, 0.7], [-0.3, 0.7], [0.8, 0], [-0.8, 0], [0, 1.4], [0.55, 0.7], [-0.55, 0.7], [1.1, 0], [-1.1, 0], [0.8, 0.7], [-0.8, 0.7], [0, 2.1], [0.55, 1.4], [-0.55, 1.4], [0, -1.2], [0.6, -1.2], [-0.6, -1.2]]) {
+          bouger(b, fx * w, fy * h);
+          const c = this.compter(L, bs, obstacles);
+          bouger(b, -fx * w, -fy * h);
+          if (c < total && (!mieux || c < mieux.c)) mieux = { c, dx: fx * w, dy: fy * h };
+          if (mieux && mieux.c === 0) break;
+        }
+        if (mieux) { bouger(b, mieux.dx, mieux.dy); es[i].ndx += mieux.dx; es[i].ndy += mieux.dy; total = mieux.c; }
+      }
+    }
+  }
+
+  conflits(L, trou, obstacles = [], double = false) {
     const ids = [...this.etats.keys()], n = ids.length;
-    const bs = ids.map((id, i) => { const c = placeJeu(i, n, trou); return this.boites(L, c.x, c.z, id); });
+    const bs = ids.map((id, i) => { const c = placeJeu(i, n, trou, double); return this.boites(L, c.x, c.z, id); });
     return this.compter(L, bs, obstacles);
   }
 
@@ -213,6 +261,7 @@ export class Place {
     const dans = (p, r) => p[0] > r.l && p[0] < r.r && p[1] > r.t && p[1] < r.b;
     const croise = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2;
     const centre = (r) => [(r.l + r.r) / 2, (r.t + r.b) / 2];
+    const croiseMarge = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > -3 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > -2; // deux pseudos jamais collés
     // Feu : boîte des flammes à l'écran
     let F = null;
     if (feu) {
@@ -231,10 +280,11 @@ export class Place {
       for (let j = 0; j < bs.length; j++) {
         if (j === i) continue;
         const b = bs[j];
-        if (j > i && croise(a.nom, b.nom)) k(i + ' nom/nom ' + j);
+        if (j > i && croiseMarge(a.nom, b.nom)) k(i + ' nom/nom ' + j);
         if (b.y > a.y) { // b est devant a
           const cn = centre(a.nom), q = (a.nom.r - a.nom.l) * 0.3;
-          if (dans(a.tete, b.perso) || dans(a.corps, b.perso) || dans(cn, b.perso) || dans([cn[0] - q, cn[1]], b.perso) || dans([cn[0] + q, cn[1]], b.perso)) k(i + ' caché par ' + j);
+          const m = (b.perso.l + b.perso.r) / 2, dw = (b.perso.r - b.perso.l) * 0.34, coeur = { l: m - dw, r: m + dw, t: b.perso.t, b: b.perso.b };
+          if (dans(a.tete, b.perso) || dans(a.corps, b.perso) || dans(cn, b.perso) || dans([cn[0] - q, cn[1]], b.perso) || dans([cn[0] + q, cn[1]], b.perso) || croise(a.nom, coeur)) k(i + ' caché par ' + j);
           if (dans(a.tete, b.nom) || dans(a.corps, b.nom)) k(i + ' sous le nom de ' + j);
         }
       }
@@ -512,7 +562,7 @@ export class Place {
     const vus = new Set();
     joueurs.forEach((j, i) => {
       vus.add(j.id);
-      const c = this.salon && j.pos ? j.pos : placeJeu(i, joueurs.length, this.L?.trou || 0);
+      const c = this.salon && j.pos ? j.pos : placeJeu(i, joueurs.length, this.L?.trou || 0, this.L?.double || 0);
       let e = this.etats.get(j.id);
       const el = this.table.querySelector(`.joueur[data-id="${CSS.escape(j.id)}"]`);
       if (!e) { e = { x: c.x, z: c.z, tx: c.x, tz: c.z, gx: c.x, gz: c.z, gauche: false }; this.etats.set(j.id, e); }
@@ -588,6 +638,8 @@ export class Place {
     el.style.setProperty('--taille', (w / L.k).toFixed(1) + 'px');
     const ecrase = (p.y - L.yh) / L.f;
     el.style.setProperty('--ecrase', ecrase.toFixed(3));
+    el.style.setProperty('--nom-dx', ((e.ndx || 0) / L.k).toFixed(1) + 'px');
+    el.style.setProperty('--nom-dy', ((e.ndy || 0) / L.k).toFixed(1) + 'px');
     // Ombre portée : vers l'avant-droite le jour (soleil peint à gauche), à l'opposé du feu la nuit
     const n = this.nuit, r = Math.hypot(e.x, e.z) || 1;
     const jx = 0.85, jz = 0.32, nx = e.x / r, nz = e.z / r;
@@ -692,8 +744,9 @@ export class Place {
         this.L = L; this.sale = false;
         if (!this.salon) {
           const n = this.etats.size;
-          for (const e of this.etats.values()) { const c = placeJeu(e.i ?? 0, n, L.trou || 0); e.tx = e.gx = c.x; e.tz = e.gz = c.z; if (trouAvant === undefined) { e.x = c.x; e.z = c.z; } }
-        } else this.ecarter(true);
+          for (const e of this.etats.values()) { const c = placeJeu(e.i ?? 0, n, L.trou || 0, L.double || 0); e.tx = e.gx = c.x; e.tz = e.gz = c.z; if (trouAvant === undefined) { e.x = c.x; e.z = c.z; } }
+          this.decalerNoms(L);
+        } else { for (const e of this.etats.values()) e.ndx = e.ndy = 0; this.ecarter(true); }
         if (this.decor?.isConnected) {
           const decale = L.decor.s !== 1 || !!L.decor.dy;
           this.decor.style.transform = decale ? `translateY(${L.decor.dy.toFixed(1)}px) scale(${L.decor.s.toFixed(4)})` : '';

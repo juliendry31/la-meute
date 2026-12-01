@@ -48,31 +48,67 @@ function charger(nom) {
   if (!buffers[nom]) buffers[nom] = fetch(SONS[nom]).then(r => r.arrayBuffer()).then(b => c.decodeAudioData(b)).catch(() => { delete buffers[nom]; return null; });
   return buffers[nom];
 }
-export async function jouer(nom, volume = 1, delai = 0) {
-  if (reglages.effets <= 0) return;
+// Un seul son marquant à la fois : on retient jusqu'à quand le dernier son marquant (ou le conteur) occupe l'oreille.
+let occupeJusqua = 0, narrationJusqua = 0;
+const maintenant = () => (ctx ? ctx.currentTime : 0);
+const conteurParle = () => maintenant() < narrationJusqua || ('speechSynthesis' in window && speechSynthesis.speaking);
+// Atténuation d'un nouveau son marquant : plus bas si un autre son marquant ou le conteur est déjà en cours.
+function attenuation() { const t = maintenant(); return (t < occupeJusqua - 0.3 ? 0.55 : 1) * (conteurParle() ? 0.7 : 1) * (TELEPHONE ? 0.7 : 1); }
+// Moment calme : rien de marquant depuis un peu de temps et le conteur se tait (pour les petits sons d'ambiance).
+const calme = () => !muet() && maintenant() > occupeJusqua + 1.5 && maintenant() > narrationJusqua + 1 && !conteurParle();
+
+// o : filtre (passe-bas en Hz : son lointain, étouffé), vitesse, attaque / sortie (fondus en s), duree (coupé en fondu), discret (ne compte pas comme son marquant)
+export async function jouer(nom, volume = 1, delai = 0, o = {}) {
+  if (muet()) return;
   try {
-    const c = ac(); const buf = await charger(nom); if (!buf) return;
+    const c = ac(); const buf = await charger(nom); if (!buf || muet()) return;
     const s = c.createBufferSource(), g = c.createGain();
-    s.buffer = buf; g.gain.value = volume;
-    s.connect(g); g.connect(maitre); s.start(c.currentTime + delai);
+    s.buffer = buf; s.playbackRate.value = o.vitesse || 1;
+    const t0 = c.currentTime + delai, longueur = Math.min(buf.duration / (o.vitesse || 1), o.duree || Infinity);
+    const attaque = o.attaque ?? 0.015, sortie = Math.min(o.sortie ?? 0.25, longueur / 2);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(volume, t0 + attaque);
+    g.gain.setValueAtTime(volume, t0 + Math.max(attaque, longueur - sortie));
+    g.gain.linearRampToValueAtTime(0.0001, t0 + longueur);
+    let sortieNoeud = g;
+    if (o.filtre) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.filtre; f.Q.value = 0.5; g.connect(f); sortieNoeud = f; }
+    s.connect(g); sortieNoeud.connect(maitre);
+    s.start(t0); s.stop(t0 + longueur + 0.05);
+    if (!o.discret) occupeJusqua = Math.max(occupeJusqua, t0 + Math.min(longueur, o.marque ?? longueur));
   } catch {}
 }
 
+// Volumes bas (avant le réglage « Effets et ambiance ») : les sons accompagnent sans couvrir les voix.
 export const effets = {
-  hurlement() { jouer('hurlement', 0.8); },
-  cloche() { jouer('cloche', 0.7); jouer('oiseaux', 0.35, 1.2); },
-  tambour() { jouer('gong', 0.6); },
-  mort() { jouer('coeur', 0.9); },
-  carte() { jouer('carte', 0.8); },
-  clic() { jouer('tic', 0.5); },
-  victoire() { jouer('victoire', 0.8); },
-  arrivee() { jouer('pas', 0.6); },
-  tir() { jouer('tir', 0.8); },
+  // Loups qui se réveillent / ouverture de la partie : hurlement un peu étouffé
+  hurlement() { jouer('hurlement', 0.5 * attenuation(), 0, { filtre: 2600, attaque: 0.3, sortie: 2.5, marque: 6 }); },
+  // Nouveau maire : cloche douce
+  cloche() { jouer('cloche', 0.36 * attenuation(), 0, { attaque: 0.04, duree: 5, sortie: 2.5, marque: 3 }); },
+  // Le soleil se lève : oiseaux tout près, puis d'autres un peu plus loin
+  aube() {
+    const a = attenuation();
+    jouer('oiseaux', 0.26 * a, 0, { attaque: 0.8, sortie: 1.2, marque: 2 });
+    jouer('oiseaux', 0.12 * a, 3.2, { filtre: 3200, vitesse: 1.07, attaque: 1, sortie: 1.5, discret: true });
+  },
+  // Début du vote : une cloche douce, comme au loin sur la place
+  vote() { jouer('cloche', 0.26 * attenuation(), 0, { filtre: 2400, attaque: 0.06, duree: 4.5, sortie: 2.5, marque: 2.5 }); },
+  tambour() { effets.vote(); },
+  // Quelqu'un meurt : un coup sourd puis le cœur qui bat, étouffés
+  mort() {
+    const a = attenuation();
+    jouer('gong', 0.45 * a, 0, { vitesse: 0.42, filtre: 380, attaque: 0.01, sortie: 1.2 });
+    jouer('coeur', 0.5 * a, 0.25, { filtre: 900, attaque: 0.05, sortie: 0.8 });
+  },
+  carte() { jouer('carte', 0.7); },
+  clic() { jouer('tic', 0.4, 0, { discret: true }); },
+  victoire() { jouer('victoire', 0.6 * attenuation(), 0, { attaque: 0.1, sortie: 1 }); },
+  arrivee() { jouer('pas', 0.5, 0, { discret: true }); },
+  tir() { jouer('tir', 0.7 * attenuation()); },
 };
 
-// Ambiance en boucle : feu de camp le jour, grillons et hibou la nuit (fondu entre les deux)
+// Ambiance en boucle : feu de camp le jour, grillons la nuit (fondu entre les deux)
 const pistes = {};
-let ambianceActuelle = null, minuteurHibou = null;
+let ambianceActuelle = null, minuteurAmbiance = null;
 async function piste(nom) {
   if (pistes[nom]) return pistes[nom];
   const c = ac(); const buf = await charger(nom); if (!buf) return null;
@@ -91,20 +127,48 @@ async function fondu(nom, cible) {
   p.g.gain.setValueAtTime(p.g.gain.value, t);
   p.g.gain.linearRampToValueAtTime(cible, t + 2.5);
 }
+// Petits sons d'ambiance de temps en temps, très bas et lointains, seulement dans un moment calme :
+// la nuit un hibou ou un loup au loin, le jour quelques oiseaux. Sur téléphone : juste un hibou de temps en temps.
+const hasard = (a, b) => a + Math.random() * (b - a);
+let dernierLoup = -Infinity;
+function sonDeFond(mode) {
+  if (mode === 'nuit') {
+    if (!TELEPHONE && maintenant() - dernierLoup > 80 && Math.random() < 0.35) {
+      dernierLoup = maintenant();
+      return jouer('hurlement', 0.14, 0, { filtre: 750, vitesse: hasard(0.94, 1.02), attaque: 1.2, sortie: 3, duree: 9, discret: true });
+    }
+    return jouer('hibou', hasard(0.2, 0.26), 0, { filtre: 2200, attaque: 0.2, sortie: 0.6, discret: true });
+  }
+  if (!TELEPHONE) jouer('oiseaux', hasard(0.07, 0.11), 0, { filtre: 2800, vitesse: hasard(0.92, 1.08), attaque: 1, sortie: 1.4, discret: true });
+}
+function planifierFond(mode, premier) {
+  clearTimeout(minuteurAmbiance);
+  if (mode === 'jour' && TELEPHONE) return;
+  const attente = premier ? (mode === 'nuit' ? hasard(9, 16) : hasard(35, 60)) : (mode === 'nuit' ? hasard(22, 45) : hasard(40, 80)) * (TELEPHONE ? 1.6 : 1);
+  minuteurAmbiance = setTimeout(() => {
+    if (ambianceActuelle !== mode) return;
+    sonDeFondQuandCalme(mode);
+  }, attente * 1000);
+}
+// Pas de petit son par-dessus une annonce, une mort ou le conteur : on attend quelques secondes de calme
+function sonDeFondQuandCalme(mode, essais = 0) {
+  if (ambianceActuelle !== mode) return;
+  if (!calme() && essais < 6) { minuteurAmbiance = setTimeout(() => sonDeFondQuandCalme(mode, essais + 1), hasard(6, 10) * 1000); return; }
+  if (calme()) sonDeFond(mode);
+  planifierFond(mode, false);
+}
 let ambianceVoulue = null;
 export function ambiance(mode) {
   ambianceVoulue = mode;
   if (muet() && !ctx) return; // son coupé : on ne touche pas du tout au son du téléphone
   if (mode === ambianceActuelle) return;
   ambianceActuelle = mode;
-  clearTimeout(minuteurHibou);
+  clearTimeout(minuteurAmbiance);
   try {
     if (!mode) { fondu('feu', 0); fondu('nuit', 0); return; }
-    if (mode === 'nuit') {
-      fondu('feu', 0.08); fondu('nuit', 0.4);
-      const hibou = () => { if (ambianceActuelle !== 'nuit') return; jouer('hibou', 0.35); minuteurHibou = setTimeout(hibou, 18000 + Math.random() * 25000); };
-      minuteurHibou = setTimeout(hibou, 6000 + Math.random() * 8000);
-    } else { fondu('feu', 0.22); fondu('nuit', 0); }
+    if (mode === 'nuit') { fondu('feu', 0.08); fondu('nuit', 0.4); }
+    else { fondu('feu', 0.22); fondu('nuit', 0); }
+    planifierFond(mode, true);
   } catch {}
 }
 export function ambianceFeu(on) { ambiance(on ? 'jour' : null); }
@@ -141,7 +205,8 @@ export function narrer(cle, texte) {
       const s = c.createBufferSource(), g = c.createGain();
       s.buffer = buf; g.gain.value = Math.min(1, reglages.narrateur * reglages.general);
       s.connect(g); g.connect(c.destination); s.start();
-      jeton.stop = () => { try { s.stop(); } catch {} };
+      narrationJusqua = c.currentTime + buf.duration;
+      jeton.stop = () => { try { s.stop(); } catch {} narrationJusqua = 0; };
     } catch { fichiersManquants.add(cleVoix); if (!TELEPHONE) parler(); }
   })();
   E_actuel.pause = () => { jeton.annule = true; jeton.stop?.(); };

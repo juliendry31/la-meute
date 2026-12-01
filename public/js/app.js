@@ -5,6 +5,7 @@ import { perso, tete } from './perso.js';
 import { ouvrirGarderobe, apparenceLocale, oublierApparenceLocale } from './editeur-perso.js';
 import { logoDiscord, logoGoogle } from './marques.js';
 import { Place } from './place.js';
+import { Fleches } from './fleches.js';
 
 // ================= Utilitaires =================
 const $ = (s, r = document) => r.querySelector(s);
@@ -70,6 +71,7 @@ async function chargerMoi() {
   const r = await api('/api/moi');
   E.moi = r.utilisateur; E.discordDispo = r.discordDispo; E.googleDispo = r.googleDispo; E.roles = r.roles; E.stats = r.stats; E.succes = r.succes || [];
   E.mesSucces = r.mesSucces || E.mesSucces;
+  E.partieEnCours = r.partieEnCours || null;
   // Personnage composé sur l'accueil avant d'avoir un compte : on l'enregistre maintenant
   const locale = apparenceLocale();
   if (E.moi && locale) {
@@ -110,6 +112,12 @@ function connecterSocket() {
   });
   return s;
 }
+// Téléphone revenu au premier plan, réseau retrouvé, page restaurée depuis le cache : on se reconnecte tout de suite
+// (sans attendre le prochain essai automatique), le serveur renvoie alors l'état complet de la partie.
+const relancerSocket = () => { if (E.socket && !E.socket.connected && document.visibilityState !== 'hidden') E.socket.connect(); };
+document.addEventListener('visibilitychange', relancerSocket);
+addEventListener('online', relancerSocket);
+addEventListener('pageshow', (e) => { if (e.persisted) relancerSocket(); });
 
 async function route() {
   fermerPopover();
@@ -134,6 +142,9 @@ async function route() {
   if (E.code && !p.startsWith('/partie')) quitterPartieLocale(true);
   if (p === '/classement') return pageClassement();
   if ((m = p.match(/^\/profil(?:\/([A-Za-z0-9_-]+))?\/?$/))) return m[1] ? pageProfil(m[1]) : E.moi ? pageProfil(E.moi.id) : pageAccueil({});
+  // Partie en cours (onglet fermé, téléphone redémarré…) : à l'ouverture du site, retour direct à sa place
+  const premiere = !E.routeVue; E.routeVue = true;
+  if (premiere && p === '/' && E.moi && E.partieEnCours?.enJeu) return aller('/partie/' + E.partieEnCours.code, true);
   return E.moi ? pageLobby() : pageAccueil({});
 }
 
@@ -306,6 +317,12 @@ function brancherEntete() {
 }
 
 // ================= Accueil (connecté) =================
+// Partie en cours dont on fait encore partie : un bandeau pour y retourner
+function bandeauReprise() {
+  const pc = E.partieEnCours; if (!pc) return '';
+  return `<div class="bandeau-invite verre fonce"><span>${art.icone('feu')}<span><b>Partie en cours</b> · ${h(pc.nom)}</span></span>
+    <span class="actions-bandeau"><a class="btn mini braise" href="/partie/${h(pc.code)}" data-lien id="b-reprendre">Reprendre</a></span></div>`;
+}
 let minuterieLobby = null;
 async function pageLobby() {
   document.body.className = 'nuit';
@@ -317,6 +334,7 @@ async function pageLobby() {
   // Prochain succès à débloquer : un petit objectif pour la prochaine partie
   const prochain = (E.succes || []).find(s => !(E.mesSucces || []).includes(s.cle));
   app.innerHTML = `<div class="voile"></div><section class="ecran">${entete()}
+  <div id="bandeau-reprise">${bandeauReprise()}</div>
   ${u.fournisseur === 'invite' ? `<div class="bandeau-invite verre fonce"><span>${art.icone('cadenas')}<span><b>Tu joues en invité.</b> Crée un compte pour garder ton niveau et tes succès sur tous tes appareils.</span></span>
     <span class="actions-bandeau">${E.discordDispo ? `<a class="btn mini discord" href="/auth/discord?suite=/">${logoDiscord('', true)} Discord</a>` : ''}${E.googleDispo ? `<a class="btn mini google" href="/auth/google?suite=/">${logoGoogle()} Google</a>` : ''}<button class="btn mini clair" id="b-compte">${ICONE_EMAIL} E-mail</button></span></div>` : ''}
   <div class="lobby">
@@ -374,6 +392,7 @@ async function pageLobby() {
     if (!$('#registre')) return clearInterval(minuterieLobby);
     try {
       const r = await api('/api/parties');
+      if (JSON.stringify(r.partieEnCours || null) !== JSON.stringify(E.partieEnCours || null)) { E.partieEnCours = r.partieEnCours || null; $('#bandeau-reprise').innerHTML = bandeauReprise(); }
       $('#n-ligne').textContent = r.enLigne; $('#n-cours').textContent = r.enCours;
       const f = memo('filtre', { v: 'toutes' }).v;
       const liste = r.parties.filter(p => f === 'vocal' ? p.vocal : f === 'texte' ? !p.vocal : f === 'ouvertes' ? p.phase === 'lobby' && p.joueurs < p.max : true)
@@ -561,7 +580,7 @@ async function entrerPartie(code, motDePasse) {
 }
 
 function quitterPartieLocale(prevenir = false) {
-  if (prevenir && E.code) E.socket?.emit('quitter', {});
+  if (prevenir && E.code) { E.socket?.emit('quitter', {}); E.partieEnCours = null; }
   E.vocal?.detruire(); E.vocal = null; E.code = null; E.vue = null; E.parlent.clear();
   sons.ambianceFeu(false);
 }
@@ -762,6 +781,23 @@ function majTable(racine = $('#table'), vue = E.vue) {
   });
   for (const el of racine.querySelectorAll('.joueur')) if (!presents.has(el.dataset.id)) { el.style.opacity = 0; setTimeout(() => el.remove(), 500); }
   place?.maj(p.joueurs, { phase: p.phase, nuit: nuit ? 1 : p.phase === 'distribution' ? 0.5 : 0 });
+  if (place) majFleches(racine, p, moi);
+}
+
+// Flèches de vote : votant -> cible (vote du village, élection du maire, choix de la meute pour les loups)
+function majFleches(racine, p, moi) {
+  const vivant = new Set(p.joueurs.filter(j => j.vivant).map(j => j.id));
+  const voulues = [];
+  for (const j of p.joueurs) {
+    if (!vivant.has(j.id)) continue;
+    const ajouter = (vers, type) => { if (vers && vers !== j.id && vivant.has(vers)) voulues.push({ de: j.id, vers, type, mienne: j.id === moi?.id }); };
+    if (p.phase === 'vote') ajouter(j.vote, 'vote');
+    else if (p.phase === 'election') ajouter(j.voteMaire, 'maire');
+    else if (p.phase === 'nuit' && p.etape === 'loups' && !masque()) ajouter(j.choixLoup, 'loups');
+  }
+  if (!voulues.length && !racine.fleches) return;
+  if (!racine.fleches || racine.fleches.table !== racine) racine.fleches = new Fleches(racine);
+  racine.fleches.maj(voulues);
 }
 
 // Salon : un clic sur le sol fait marcher mon personnage jusque-là
@@ -787,10 +823,19 @@ const REACTIONS = { rire: 'Haha !', colere: 'Grr…', choc: 'Quoi ?!', louche: '
 function jouerReaction({ id, type }) {
   if (!REACTIONS[type]) return;
   const pe = $(`.joueur[data-id="${CSS.escape(id)}"] .perso`); if (!pe) return;
-  pe.classList.forEach(c => c.startsWith('exp-') && pe.classList.remove(c));
+  pe._descente?.forEach(a => a.cancel()); pe._descente = null;
+  [...pe.classList].forEach(c => c.startsWith('exp-') && pe.classList.remove(c));
   void pe.offsetWidth; pe.classList.add('exp-' + type);
   bulle(id, REACTIONS[type]); sons.sonInterface('survol');
-  clearTimeout(pe._t); pe._t = setTimeout(() => pe.classList.remove('exp-' + type), 2600);
+  clearTimeout(pe._t); pe._t = setTimeout(() => type === 'coucou' ? finCoucou(pe) : pe.classList.remove('exp-' + type), 2600);
+}
+// Fin du coucou : le bras libre (et la tête) redescendent en douceur depuis leur position du moment jusqu'au repos
+function finCoucou(pe) {
+  const parties = [...pe.querySelectorAll('.salue .haut-bras, .salue .avant-bras, .salue .main, .tete')];
+  const depart = parties.map(el => getComputedStyle(el).transform);
+  pe.classList.replace('exp-coucou', 'exp-coucou-fin');
+  pe._descente = parties.map((el, i) => el.animate([{ transform: depart[i] }, { transform: getComputedStyle(el).transform }], { duration: 380, easing: 'cubic-bezier(.45,0,.3,1)' }));
+  pe._t = setTimeout(() => { pe.classList.remove('exp-coucou-fin'); pe._descente = null; }, 400);
 }
 
 function majParole(id) {
@@ -850,7 +895,9 @@ function majConsigne() {
   else if (p.phase === 'debat' && moi.vivant) html = `<div class="texte">Débattez ! Le vote commence bientôt.</div>`;
   else if (p.phase === 'chasseur') html = `<div class="texte">${h(nom(p.chasseur))} tient le village en joue…</div>`;
   const couleur = COULEURS_ACTION[E.selection === 'poison' ? 'poison' : a?.type] || '#ffb547';
+  const avant = !!c.firstElementChild;
   c.innerHTML = html ? `<div class="consigne verre" style="--couleur-consigne:${couleur}">${html}</div>` : '';
+  if (avant !== !!html) requestAnimationFrame(() => $('#table')?.place?.recadrer?.()); // la consigne prend de la place : on replace les persos autour
   $('[data-a=soigner]', c)?.addEventListener('click', () => faire('agir', { type: 'soigner' }));
   $('[data-a=passer]', c)?.addEventListener('click', () => { E.selection = null; faire('agir', { type: 'passer' }); });
   $('[data-a=poison]', c)?.addEventListener('click', () => { E.selection = E.selection === 'poison' ? null : 'poison'; majTable(); majConsigne(); });
@@ -873,7 +920,7 @@ function ligneMessage(m, avatars) {
 }
 function construireCote() {
   E.cleFil = null; E.filLibre = false;
-  $('#cote').innerHTML = `<div class="onglets" id="onglets"></div><div class="carnet verre"><div class="fil" id="fil"></div><div class="reactions" id="reactions" hidden></div>
+  $('#cote').innerHTML = `<div class="tete-cote"><div class="onglets" id="onglets"></div><button type="button" class="replier-chat" id="b-replier" title="Cacher le chat" aria-label="Cacher le chat">${art.icone('bulle')}<i class="chevron"></i></button></div><div class="carnet verre"><div class="fil" id="fil"></div><div class="reactions" id="reactions" hidden></div>
     <form class="saisie" id="f-chat"><input type="text" id="msg" maxlength="300" autocomplete="off"><button class="btn mini">${art.icone('fleche', 'droite')}</button></form>
     <div class="saisie canal" id="canal-ecriture" style="border:0;padding-top:0"></div></div>`;
   $('#f-chat').addEventListener('submit', async (e) => {
@@ -885,9 +932,47 @@ function construireCote() {
   const choisirOnglet = (e) => { const b = e.target.closest('button[data-o]'); if (!b || E.onglet === b.dataset.o) return; E.onglet = b.dataset.o; E.filLibre = false; E.ongletChoisi = Date.now(); majCote(); };
   $('#onglets').addEventListener('pointerdown', choisirOnglet);
   $('#onglets').addEventListener('click', choisirOnglet);
+  if (!$('#b-chat')) $('#cote').insertAdjacentHTML('afterend', `<button type="button" class="bouton-chat" id="b-chat" title="Afficher le chat" aria-label="Afficher le chat">${art.icone('bulle')}<b class="badge-chat" hidden></b></button>`);
+  $('#b-replier').addEventListener('click', basculerChat);
+  $('#b-chat').addEventListener('click', basculerChat);
+  appliquerChat();
+}
+// ----- Chat repliable : la place prend tout l'écran (surtout sur téléphone) -----
+// Préférence mémorisée à part pour le téléphone à l'horizontale (replié par défaut) et le reste (déplié par défaut)
+const MQ_PAYSAGE = matchMedia('(max-height: 520px) and (min-width: 600px)');
+const cleChat = () => MQ_PAYSAGE.matches ? 'paysage' : 'normal';
+const chatReplie = () => { const v = memo('chat', {})[cleChat()]; return typeof v === 'boolean' ? v : cleChat() === 'paysage'; };
+function basculerChat() { garder('chat', { ...memo('chat', {}), [cleChat()]: !chatReplie() }); appliquerChat(); }
+function appliquerChat() {
+  const jeu = $('.jeu'); if (!jeu || !$('#cote')) return;
+  const r = chatReplie();
+  if (jeu.classList.contains('chat-replie') !== r) {
+    if (r && document.activeElement?.id === 'msg') document.activeElement.blur();
+    jeu.classList.add('bascule-chat'); // pas de transition de la place : elle se recadre d'un coup
+    jeu.classList.toggle('chat-replie', r);
+    $('#table')?.place?.recadrer();
+    requestAnimationFrame(() => requestAnimationFrame(() => jeu.classList.remove('bascule-chat')));
+    if (!r && E.vue) { E.filLibre = false; majCote(); }
+  }
+  majBadgeChat();
+}
+MQ_PAYSAGE.addEventListener?.('change', appliquerChat);
+// Chat replié : un badge discret compte les nouveaux messages (et les visions privées)
+function majBadgeChat() {
+  const b = $('#b-chat .badge-chat'); if (!b || !E.vue) return;
+  const { partie: p, moi } = E.vue;
+  const dernier = p.messages.at(-1)?.id || 0, nbSecrets = p.secrets?.length || 0;
+  if (dernier < (E.chatVu || 0)) E.chatVu = 0;
+  if (nbSecrets < (E.chatSecrets || 0)) E.chatSecrets = 0;
+  if (!$('.jeu')?.classList.contains('chat-replie') || E.chatVu === undefined) { E.chatVu = dernier; E.chatSecrets = nbSecrets; }
+  const n = p.messages.filter(m => m.id > E.chatVu && !m.systeme && m.auteur !== moi.id && !(masque() && m.canal === 'loups')).length + (masque() ? 0 : nbSecrets - E.chatSecrets);
+  const t = n > 9 ? '9+' : String(n);
+  if (b.textContent !== t || b.hidden !== !n) { b.textContent = t; b.hidden = !n; }
+  $('#b-chat').title = n ? `Afficher le chat (${n} nouveau${n > 1 ? 'x' : ''} message${n > 1 ? 's' : ''})` : 'Afficher le chat';
 }
 function majCote() {
   if (!$('#fil')) return;
+  majBadgeChat();
   const { partie: p, moi } = E.vue;
   const msgs = p.messages;
   const canaux = ['village', ...['loups', 'morts'].filter(c => msgs.some(m => m.canal === c) || (c === 'loups' && estLoup(moi.role) && enJeu()) || (c === 'morts' && !moi.vivant && enJeu()))]
@@ -1259,8 +1344,8 @@ function surAnimation(a) {
   switch (a.type) {
     case 'distribution': ouverturePartie(); setTimeout(() => { sons.effets.carte(); montrerRevelation(false); }, 3400); break;
     case 'coucher': titrePhase(`Nuit ${(p?.tour || 0) + 1}`, 'Le village s\'endort', 'nuit'); break;
-    case 'lever': setTimeout(() => sons.effets.cloche(), 400); titrePhase(`Jour ${p?.tour || 1}`, 'Le soleil se lève'); break;
-    case 'vote': sons.effets.tambour(); break;
+    case 'lever': setTimeout(() => sons.effets.aube(), 400); titrePhase(`Jour ${p?.tour || 1}`, 'Le soleil se lève'); break;
+    case 'vote': sons.effets.vote(); break;
     case 'voteVu': sons.effets.clic(); break;
     case 'arrivee': if (a.id !== E.moi?.id) sons.effets.arrivee(); break;
     case 'maire': fileMorts = fileMorts.then(() => annonceMaire(a.id)); break;
@@ -1359,6 +1444,7 @@ function montrerFin() {
     <div class="emblème-fin">${art.carteRole(blanc ? 'loupblanc' : flute ? 'flute' : amour ? 'cupidon' : p.vainqueur === 'loups' ? 'loup' : 'villageois', '')}</div>
     ${camp ? `<div class="resultat ${gagne ? 'victoire' : 'defaite'}">${gagne ? 'Victoire' : 'Défaite'}</div>` : `<div class="resultat victoire">${blanc ? 'Le loup blanc triomphe' : flute ? 'Le joueur de flûte triomphe' : amour ? 'Les amoureux triomphent' : p.vainqueur === 'loups' ? 'La meute triomphe' : 'Le village est sauvé'}</div>`}
     <div class="sous">${blanc ? 'Il a dévoré tout le monde, loups compris.' : flute ? 'Tout le village est envoûté par sa mélodie.' : amour ? 'Les deux amoureux sont les derniers survivants.' : p.vainqueur === 'loups' ? 'Les loups-garous ont dévoré le village.' : 'Tous les loups ont été démasqués.'}</div>
+    ${p.recap && E.mode !== 'obs' ? `<button class="btn grand b-recap" data-f="recap">${art.icone('parchemin')} Voir le récap de la partie</button>` : ''}
     <div class="equipe">${p.joueurs.map((j, i) => `<div class="qui ${gagnants.has(j.id) ? 'gagnant' : ''} ${j.vivant ? '' : 'mort'}" style="animation-delay:${i * 0.08}s"><span class="perso ${j.vivant ? (gagnants.has(j.id) ? 'exp-rire' : 'exp-triste') : 'mort'}">${perso(j.id, j.apparence)}</span><span class="carte-fin" style="animation-delay:${0.4 + i * 0.08}s">${j.role ? art.carteRole(j.role, E.roles[j.role]?.nom || '', null, true) : art.dosCarte(true)}</span><span class="nom-fin">${h(j.nom)}${p.amoureux?.includes(j.id) ? ` <b class="coeur-fin">${art.icone('coeur')}</b>` : ''}</span><em>${h(E.roles[j.role]?.nom || '')}</em></div>`).join('')}</div>
     ${p.finPhase ? `<div class="retour-salon">Retour au salon dans <b data-retour>${Math.max(0, Math.ceil((p.finPhase - Date.now() - (E.decalage || 0)) / 1000))}</b> s</div>` : ''}
     ${E.mode === 'obs' ? '' : `<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
@@ -1372,8 +1458,108 @@ function montrerFin() {
   d.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-f]')?.dataset.f; if (!a) return;
     if (a === 'fermer') { E.finFermee = true; d.remove(); return; }
+    if (a === 'recap') return ouvrirRecap(p.recap);
     const r = await faire('hote', { action: a }); if (r.ok) d.remove();
   });
+}
+
+// ================= Récap de fin de partie =================
+// Le serveur n'envoie le récap (actions secrètes comprises) qu'en phase « fin ». La fenêtre garde sa propre copie :
+// si le retour automatique au salon arrive pendant la lecture, elle reste ouverte jusqu'à ce qu'on la ferme.
+const CAUSES_RECAP = { loups: 'dévoré par les loups', gml: 'dévoré par le grand méchant loup', loupblanc: 'dévoré par le loup blanc', tetanos: 'mort du tétanos', poison: 'empoisonné par la sorcière', vote: 'éliminé par le village', abandon: 'a quitté la partie', expulsion: 'expulsé de la partie', nuit: 'mort pendant la nuit' };
+const VAINQUEURS_RECAP = { village: ['villageois', 'Le village'], loups: ['loup', 'La meute'], amoureux: ['cupidon', 'Les amoureux'], flute: ['flute', 'Le joueur de flûte'], loupblanc: ['loupblanc', 'Le loup blanc'] };
+
+function recapHTML(r) {
+  const J = new Map(r.joueurs.map(j => [j.id, j]));
+  const nomRole = (role) => E.roles[role]?.nom || '';
+  const nom = (id) => h(J.get(id)?.nom || 'Un joueur');
+  const n = (id) => `<b class="rc-nom">${nom(id)}</b>`;
+  const liste = (ids = []) => { const t = ids.map(n); return t.length > 1 ? t.slice(0, -1).join(', ') + ' et ' + t.at(-1) : t.join(''); };
+  const tag = (role) => role ? `<span class="rc-role">${h(nomRole(role))}</span>` : '';
+  const carte = (role, crane = false) => `<span class="rc-carte">${role ? art.carteRole(role, nomRole(role), null, true) : art.dosCarte(true)}${crane ? `<span class="rc-crane">${art.icone('crane')}</span>` : ''}</span>`;
+  const ico = (nomIco, cls = '') => `<span class="rc-ico ${cls}">${art.icone(nomIco)}</span>`;
+  const ligne = (vis, texte, cls = '') => `<li class="rc-ligne ${cls}">${vis}<div class="rc-txt">${texte}</div></li>`;
+  const decompte = (f) => {
+    const t = new Map();
+    const ajouter = (id, poids, qui) => { const x = t.get(id) || { n: 0, qui: [] }; x.n += poids; x.qui.push(qui); t.set(id, x); };
+    for (const v of f.votes || []) ajouter(v.pour, v.poids, nom(v.de) + (v.poids > 1 ? ' <i>(maire, ×2)</i>' : ''));
+    if (f.corbeau) ajouter(f.corbeau, 2, '<i>corbeau +2</i>');
+    const rangs = [...t].sort((a, b) => b[1].n - a[1].n);
+    if (!rangs.length) return '<div class="rc-detail">Personne n\'a voté.</div>';
+    return `<ul class="rc-decompte">${rangs.map(([id, x]) => `<li><span class="rc-voix">${x.n}</span><span>${n(id)} <span class="rc-qui">← ${x.qui.join(', ')}</span></span></li>`).join('')}</ul>`
+      + (f.absents?.length ? `<div class="rc-detail">Sans vote : ${f.absents.map(nom).join(', ')}</div>` : '');
+  };
+  const fait = (f) => {
+    switch (f.k) {
+      case 'aube': return '<li class="rc-sep">À l\'aube</li>';
+      case 'voleur': return ligne(carte('voleur'), `${n(f.qui)} vole la carte de ${n(f.cible)} et devient ${tag(f.role)}`);
+      case 'voleur-passe': return ligne(carte('voleur'), `${n(f.qui)} ne vole aucune carte`);
+      case 'cupidon': return ligne(carte('cupidon'), `${n(f.qui)} unit ${liste(f.cibles)} <span class="rc-coeur">${art.icone('coeur')}</span>`);
+      case 'modele': return ligne(carte('enfant'), `${n(f.qui)} choisit ${n(f.cible)} comme modèle`);
+      case 'protege': return ligne(carte('salvateur'), `${n(f.qui)} protège ${n(f.cible)}`);
+      case 'voyante': return ligne(carte('voyante'), `${n(f.qui)} sonde ${n(f.cible)} : ${tag(f.role)}`);
+      case 'renard': return ligne(carte('renard'), `${n(f.qui)} flaire ${liste(f.cibles)} : ${f.ok ? 'un loup s\'y cache' : 'aucun loup, il perd son flair'}`);
+      case 'loups': {
+        const pl = (f.cibles?.length || 0) > 1;
+        return ligne(carte('loup'), `${pl ? `Les loups (${liste(f.cibles)})` : `Le loup ${liste(f.cibles)}`} ${f.cible ? `${pl ? 'choisissent' : 'choisit'} ${n(f.cible)}` : `${pl ? 'ne choisissent' : 'ne choisit'} aucune victime`}`);
+      }
+      case 'gml': return ligne(carte('gml'), `${n(f.qui)} dévore aussi ${n(f.cible)}`);
+      case 'loupblanc': return ligne(carte('loupblanc'), `${n(f.qui)} s'attaque à ${n(f.cible)}, un loup de la meute`);
+      case 'infection': return ligne(carte('loupnoir'), `${n(f.qui)} infecte ${n(f.cible)}, qui rejoint la meute`);
+      case 'corbeau': return ligne(carte('corbeau'), `${n(f.qui)} désigne ${n(f.cible)} (+2 voix au vote)`);
+      case 'sauve': return ligne(carte('sorciere'), `${n(f.qui)} sauve ${n(f.cible)} avec sa potion de vie`);
+      case 'poison': return ligne(carte('sorciere'), `${n(f.qui)} empoisonne ${n(f.cible)}`);
+      case 'flute': return ligne(carte('flute'), `${n(f.qui)} envoûte ${liste(f.cibles)}`);
+      case 'protection': return ligne(ico('ok', 'bon'), `${n(f.cible)} était protégé : l'attaque échoue`);
+      case 'ancien': return ligne(carte('ancien'), `${n(f.cible)} résiste à l'attaque des loups`);
+      case 'tetanos': return ligne(carte('chevalier'), `L'épée rouillée de ${n(f.qui)} blesse ${n(f.cible)}, qui mourra du tétanos`);
+      case 'personne': return ligne(ico('soleil', 'bon'), 'Personne n\'est mort cette nuit');
+      case 'mort': {
+        const cause = f.cause === 'chasseur' ? `abattu par ${n(f.qui)}` : f.cause === 'chagrin' ? `mort de chagrin après ${n(f.qui)}` : (CAUSES_RECAP[f.cause] || 'mort');
+        return ligne(carte(f.role, true), `${n(f.cible)} ${tag(f.role)} <span class="rc-cause">${cause}</span>`, 'mort');
+      }
+      case 'enfant-loup': return ligne(carte('enfant'), `Son modèle ${n(f.cible)} est mort : ${n(f.qui)} rejoint la meute`);
+      case 'pouvoirs': return ligne(carte('ancien'), 'Le village a tué l\'Ancien : les villageois perdent leurs pouvoirs');
+      case 'ours': return ligne(carte('ours'), `L'ours de ${n(f.qui)} ${f.ok ? 'grogne : un loup est tout proche' : 'reste calme'}`);
+      case 'election': return ligne(ico('couronne', 'ambre'), `<div>${f.cible ? `${n(f.cible)} ${f.ok ? 'est désigné maire par le sort' : 'est élu maire'}` : 'Aucun maire élu'}</div>${f.votes?.length ? decompte(f) : ''}`, 'bloc');
+      case 'succession': return ligne(ico('couronne', 'ambre'), f.ok ? `Le sort désigne ${n(f.cible)} comme nouveau maire` : `${n(f.qui)} transmet l'écharpe de maire à ${n(f.cible)}`);
+      case 'vote': return ligne(ico('vote', 'ambre'), `<div class="rc-titre-vote">Vote du village${f.egalite ? ' <span class="rc-badge">Égalité</span>' : ''}</div>${decompte(f)}${f.ok ? '<div class="rc-detail">Égalité départagée par le sort.</div>' : ''}`, 'bloc');
+      case 'bouc': return ligne(carte('bouc'), `Égalité : ${n(f.cible)}, le bouc émissaire, est sacrifié`);
+      case 'idiot': return ligne(carte('idiot'), `${n(f.cible)} est l'Idiot du village : épargné, il ne vote plus`);
+      case 'epargne': return ligne(ico('main'), 'Personne n\'est éliminé');
+      case 'tir-rate': return ligne(carte('chasseur'), `${n(f.qui)} ne tire sur personne`);
+      default: return '';
+    }
+  };
+  const [embleme, titre] = VAINQUEURS_RECAP[r.vainqueur] || VAINQUEURS_RECAP.village;
+  const joueurs = [...r.joueurs].sort((a, b) => b.gagnant - a.gagnant);
+  return `<header class="rc-haut">
+      <div class="rc-vainqueur"><span class="rc-embleme">${art.carteRole(embleme, '', null, true)}</span>
+        <div><div class="rc-sur">Victoire</div><div class="rc-gagnant">${titre}</div><div class="rc-sous">${r.nuits} nuit${r.nuits > 1 ? 's' : ''} · ${r.joueurs.length} joueurs</div></div></div>
+      <button class="btn-ico rc-fermer" data-f="fermer" title="Fermer" aria-label="Fermer">${art.icone('croix')}</button>
+    </header>
+    <div class="rc-corps">
+      <h3 class="rc-h">Composition</h3>
+      <ul class="rc-compo">${joueurs.map(j => `<li class="rc-joueur ${j.gagnant ? 'gagnant' : ''} ${j.vivant ? '' : 'mort'}">${carte(j.role)}
+        <div><div class="rc-jn">${h(j.nom)}</div><div class="rc-jr">${j.roleDepart && j.roleDepart !== j.role ? `${h(nomRole(j.roleDepart))} → ` : ''}${h(nomRole(j.role))}</div></div>
+        <span class="rc-marques">${r.maire === j.id ? `<span title="Maire">${art.icone('couronne')}</span>` : ''}${r.amoureux?.includes(j.id) ? `<span class="rc-coeur" title="Amoureux">${art.icone('coeur')}</span>` : ''}${j.gagnant ? `<span class="rc-trophee" title="Gagnant">${art.icone('trophee2')}</span>` : ''}${j.vivant ? '' : `<span class="rc-mort" title="Mort">${art.icone('crane')}</span>`}</span></li>`).join('')}</ul>
+      <h3 class="rc-h">Déroulé</h3>
+      <ol class="rc-chrono">${r.tours.map(t => `<li class="rc-tour ${t.moment}"><div class="rc-tour-tete">${art.icone(t.moment === 'nuit' ? 'lune' : 'soleil')}<span>${t.moment === 'nuit' ? 'Nuit' : 'Jour'} ${t.n}</span></div>
+        <ul class="rc-lignes">${t.faits.map(fait).join('')}</ul></li>`).join('')}
+        <li class="rc-tour fin"><div class="rc-tour-tete">${art.icone('trophee2')}<span>${titre} l'emporte</span></div></li></ol>
+    </div>`;
+}
+
+function ouvrirRecap(r) {
+  if (!r || $('.recap-fond')) return;
+  const f = document.createElement('div'); f.className = 'modale-fond recap-fond';
+  f.innerHTML = `<div class="modale recap" role="dialog" aria-modal="true" aria-label="Récap de la partie">${recapHTML(r)}</div>`;
+  const touche = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fermer(); } };
+  const fermer = () => { f.remove(); removeEventListener('keydown', touche, true); };
+  addEventListener('keydown', touche, true);
+  f.addEventListener('click', (e) => { if (e.target === f || e.target.closest('[data-f=fermer]')) fermer(); });
+  document.body.append(f);
+  $('.rc-fermer', f)?.focus({ preventScroll: true });
 }
 
 function confettis() {
