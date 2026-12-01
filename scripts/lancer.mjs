@@ -77,7 +77,7 @@ async function ouvrirTunnel(bin) {
 }
 
 function lancerServeur(url) {
-  const s = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'server/index.ts'], { stdio: 'inherit', env: { ...process.env, PUBLIC_URL: url, PORT: String(PORT) } });
+  const s = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'server/index.ts'], { stdio: 'inherit', env: { TRUST_CF: '1', ...process.env, PUBLIC_URL: url, PORT: String(PORT) } }); // tunnel Cloudflare : vraie IP dans CF-Connecting-IP
   enfants.push(s);
   s.on('exit', (code) => {
     if (code === 0 || code === null) return;
