@@ -17,8 +17,44 @@ import { SUCCES_PUBLICS, xpPartie } from './progression.ts';
 
 const racine = process.cwd();
 const app = express();
-app.set('trust proxy', true);
+// ---------- Adresse IP du client (sert aux limites anti-abus) ----------
+// Les en-têtes X-Forwarded-For et CF-Connecting-IP peuvent être écrits par n'importe qui : on ne les croit
+// que s'ils viennent d'un proxy de confiance. TRUST_PROXY = nombre de proxys devant le serveur
+// (Render : 1 par défaut ; ailleurs : aucun). TRUST_CF=1 : on croit CF-Connecting-IP (tunnel Cloudflare),
+// seulement si la connexion arrive d'une adresse locale ou privée (le tunnel ou le proxy de l'hébergeur).
+const reglageProxy = (() => {
+  const v = (process.env.TRUST_PROXY ?? (process.env.RENDER ? '1' : '')).trim();
+  if (!v || v === 'false' || v === '0') return false;
+  if (/^\d+$/.test(v)) return Number(v);
+  if (v === 'true') { console.warn('[ip] TRUST_PROXY=true ignoré (toutes les adresses seraient falsifiables) : indique un nombre de proxys, ex. 1.'); return false; }
+  return v; // liste d'adresses ou de plages (ex. « loopback, 10.0.0.0/8 »)
+})();
+// Sur Render, le trafic passe par Cloudflare, qui réécrit lui-même CF-Connecting-IP (vraie IP du joueur). TRUST_CF=0 pour désactiver.
+const CROIRE_CF = process.env.TRUST_CF === '1' || (!!process.env.RENDER && process.env.TRUST_CF !== '0');
+app.set('trust proxy', reglageProxy);
 app.disable('x-powered-by');
+const confiance = app.get('trust proxy fn') as (adresse: string, i: number) => boolean;
+const sansPrefixe = (a: string) => a.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+const adresseInterne = (a: string) => /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:)/i.test(sansPrefixe(a));
+/** Même calcul que req.ip d'Express : on remonte X-Forwarded-For de droite à gauche tant que le saut est de confiance. */
+function ipClient(distante: string | undefined, entetes: Record<string, string | string[] | undefined>) {
+  const directe = sansPrefixe(String(distante || ''));
+  const cf = String(entetes['cf-connecting-ip'] || '').trim();
+  if (CROIRE_CF && cf && adresseInterne(directe)) return cleIp(cf);
+  const chaine = [directe, ...String(entetes['x-forwarded-for'] || '').split(',').map(s => sansPrefixe(s.trim())).filter(Boolean).reverse()];
+  let i = 0;
+  while (i < chaine.length - 1 && confiance(chaine[i], i)) i++;
+  return cleIp(chaine[i]);
+}
+/** IPv6 : un abonné dispose de tout un bloc /64 ; on compte par bloc pour qu'il ne puisse pas changer d'adresse à volonté. */
+function cleIp(a: string) {
+  a = sansPrefixe(a.trim().replace(/^\[|\](:\d+)?$/g, ''));
+  if (!a.includes(':')) return a.replace(/:\d+$/, '');
+  const [tete, queue = ''] = a.toLowerCase().split('::');
+  const g = tete ? tete.split(':') : []; const d = queue ? queue.split(':') : [];
+  const blocs = a.includes('::') ? [...g, ...Array(Math.max(0, 8 - g.length - d.length)).fill('0'), ...d] : g;
+  return blocs.slice(0, 4).map(x => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
 // Empreintes CSP des cartes d'imports (moteur 3D) écrites en ligne dans les pages
 const EMPREINTES_SCRIPTS = (() => {
   const out = new Set<string>();
@@ -42,7 +78,7 @@ app.use((_req, res, next) => {
 
 const COOKIE = 'lm_session';
 const optionsCookie = () => ({ httpOnly: true, sameSite: 'lax' as const, secure: securise(), maxAge: 1000 * 60 * 60 * 24 * 30, path: '/' });
-const ipDe = (req: express.Request) => String(req.headers['cf-connecting-ip'] || req.ip || '');
+const ipDe = (req: express.Request) => ipClient(req.socket.remoteAddress, req.headers);
 
 // Limiteur simple contre les abus (connexions répétées, robots).
 const compteurs = new Map<string, { n: number; t: number }>();
@@ -132,7 +168,7 @@ app.get('/api/moi', async (req, res) => {
     await db.majSucces(u.id, stats);
     mesSucces = [...(await db.succesDe(u.id)).keys()];
   }
-  res.json({ utilisateur: u ? priveUtilisateur(u) : null, discordDispo: !!config.discord, googleDispo: !!config.google, stats, mesSucces, roles: ROLES, succes: SUCCES_PUBLICS });
+  res.json({ utilisateur: u ? priveUtilisateur(u) : null, partieEnCours: u ? partieEnCours(u.id) : null, discordDispo: !!config.discord, googleDispo: !!config.google, stats, mesSucces, roles: ROLES, succes: SUCCES_PUBLICS });
 });
 app.get('/api/sante', (_req, res) => res.json({ ok: true }));
 
@@ -403,13 +439,22 @@ app.post('/api/telephone', async (req, res) => {
 
 const parties = new Map<string, Partie>();
 const partieParLien = (lien: string) => [...parties.values()].find(p => p.lien === lien);
+// Reprise : dernière partie rejointe par chaque compte (oubliée quand on la quitte volontairement ou qu'on est retiré).
+// Si on rouvre le site pendant la partie (onglet fermé, téléphone redémarré…), l'accueil y ramène directement.
+const partieDe = new Map<string, string>();
+function partieEnCours(uid: string) {
+  const code = partieDe.get(uid); const p = code ? parties.get(code) : undefined;
+  const j = p?.joueur(uid);
+  if (!p || !j || p.phase === 'fin') return null;
+  return { code: p.code, nom: p.reglages.nom, phase: p.phase, enJeu: p.phase !== 'lobby', vivant: j.vivant };
+}
 
 app.get('/api/parties', async (req, res) => {
   // Le rafraîchissement régulier de l'accueil sert aussi de signal de présence.
   const u = await moiRapide(req).catch(() => undefined);
   if (u) await marquerActif(publicUtilisateur(u)).catch(() => {});
   const liste = [...parties.values()].filter(p => p.reglages.publique && p.joueurs.some(j => j.connecte)).map(p => p.resumeLobby());
-  res.json({ parties: liste, enLigne: joueursEnLigne().length, enCours: [...parties.values()].filter(p => !['lobby', 'fin'].includes(p.phase)).length });
+  res.json({ parties: liste, partieEnCours: u ? partieEnCours(u.id) : null, enLigne: joueursEnLigne().length, enCours: [...parties.values()].filter(p => !['lobby', 'fin'].includes(p.phase)).length });
 });
 
 // Blocs « communauté » de l'accueil : joueurs en ligne, meilleurs de la semaine, derniers succès.
@@ -475,6 +520,8 @@ const io = new Server(serveur, { cors: { origin: false }, maxHttpBufferSize: 64_
 
 const lireCookie = (h = '', nom: string) => h.split(';').map(s => s.trim()).find(s => s.startsWith(nom + '='))?.slice(nom.length + 1);
 io.use(async (socket, next) => {
+  // Même règle que pour les requêtes HTTP : les en-têtes de la poignée de main ne sont crus que derrière un proxy de confiance.
+  socket.data.ip = ipClient(socket.request.socket.remoteAddress, socket.handshake.headers);
   try {
     const u = await db.utilisateurDeSession(decodeURIComponent(lireCookie(socket.handshake.headers.cookie, COOKIE) || ''));
     socket.data.u = u ? publicUtilisateur(u) : null;
@@ -609,7 +656,7 @@ io.on('connection', (socket) => {
   const exigerPartie = () => { const p = partieCourante(); if (!p) throw new ErreurJeu("Tu n'es dans aucune partie."); return p; };
 
   sur(socket, 'creer', ({ reglages }) => {
-    if (!limite('creer:' + u.id, 6, 60_000)) throw new ErreurJeu('Tu crées beaucoup de parties, patiente un peu.');
+    if (!limite('creer:' + u.id, 6, 60_000) || !limite('creerip:' + socket.data.ip, 20, 60_000)) throw new ErreurJeu('Tu crées beaucoup de parties, patiente un peu.');
     const p = creerPartie(membreDe(u, socket.data.niveau), { ...(reglages || {}), nom: reglages?.nom || `Partie de ${u.nom}` });
     return { code: p.code };
   });
@@ -622,6 +669,7 @@ io.on('connection', (socket) => {
     const statut = p.entrer(membreDe(u, socket.data.niveau), String(motDePasse || ''));
     socket.data.code = p.code;
     socket.data.prive = !!prive;
+    if (!prive) partieDe.set(u.id, p.code);
     socket.join('p:' + p.code);
     // Les overlays OBS permanents de ce compte passent sur cette partie
     const salleObs = 'obsu:' + (socket.data.cleObs || u.id);
@@ -635,6 +683,7 @@ io.on('connection', (socket) => {
   sur(socket, 'quitter', () => {
     const p = partieCourante(); if (!p) return;
     socket.leave('p:' + p.code); socket.data.code = undefined;
+    if (partieDe.get(u.id) === p.code) partieDe.delete(u.id);
     voixMembres.get(p.code)?.delete(u.id);
     p.quitter(u.id);
     if (!p.joueurs.length) supprimerPartie(p.code); // plus personne : la partie disparaît du lobby
@@ -742,6 +791,7 @@ function ejecter(p: Partie, id: string) {
     if (sock?.data.u?.id === id) { sock.leave('p:' + p.code); sock.data.code = undefined; sock.emit('expulse'); }
   }
   voixMembres.get(p.code)?.delete(id);
+  if (partieDe.get(id) === p.code) partieDe.delete(id);
 }
 
 // Ménage : parties vides supprimées tout de suite, parties abandonnées après 30 minutes.
@@ -752,6 +802,7 @@ function supprimerPartie(code: string) {
 
 }
 setInterval(() => {
+  for (const [uid, code] of partieDe) if (!parties.has(code)) partieDe.delete(uid);
   for (const [code, p] of [...parties]) {
     if (!p.joueurs.length && !p.attente.length) { supprimerPartie(code); continue; }
     const occupe = (io.sockets.adapter.rooms.get('p:' + code)?.size || 0) > 0;
