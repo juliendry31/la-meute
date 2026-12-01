@@ -8,6 +8,7 @@
     "dev": "tsx watch server/index.ts",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "node tests/e2e.mjs",
+    "test:reprise": "python3 tests/reprise.py",
     "test:comptes": "node tests/comptes.mjs"
   },
   "dependencies": {
