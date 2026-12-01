@@ -14,6 +14,28 @@ export interface Joueur extends Membre { role?: RoleId; vivant: boolean; connect
 interface EnAttente extends Membre { type: 'demande' | 'file'; depuis: number }
 interface Message { id: number; canal: Canal; auteur: string; nom: string; texte: string; t: number; systeme?: boolean; genre?: string; cle?: string }
 interface Evenement { t: number; type: string; texte: string; cible?: string; role?: RoleId }
+// Récap de fin de partie : faits structurés, regroupés par tour (Nuit 1, Jour 1, Nuit 2…).
+// Gardé côté serveur pendant la partie et envoyé aux clients seulement en phase « fin ».
+export interface FaitRecap {
+  k: string;                 // genre : voyante, loups, mort, vote, election…
+  qui?: string;              // acteur
+  cible?: string | null;
+  cibles?: string[];
+  role?: RoleId;             // rôle vu, volé ou révélé
+  cause?: string;            // morts
+  ok?: boolean;              // renard (loup trouvé), ours (grogne), élection au hasard…
+  votes?: { de: string; pour: string; poids: number }[];
+  absents?: string[];
+  egalite?: boolean;
+  corbeau?: string | null;
+}
+export interface TourRecap { moment: 'nuit' | 'jour'; n: number; faits: FaitRecap[] }
+export interface Recap {
+  vainqueur: string; nuits: number;
+  joueurs: { id: string; nom: string; avatar: string | null; apparence: Apparence | null; roleDepart?: RoleId; role?: RoleId; vivant: boolean; gagnant: boolean }[];
+  amoureux: [string, string] | null; maire: string | null;
+  tours: TourRecap[];
+}
 
 export interface Reglages {
   nom: string;
@@ -53,6 +75,9 @@ export const placeCercle = (i: number, n: number): Position => {
 };
 export const RETOUR_SALON = 30; // secondes entre la fin de partie et le retour au salon
 export const MIN_JOUEURS = 5;
+// Délai (secondes) pour revenir après une déconnexion avant d'être considéré comme parti
+export const DELAI_RETOUR_JEU = 180;
+export const DELAI_RETOUR_SALON = 30;
 
 export interface Bus {
   changement(): void;
@@ -126,6 +151,12 @@ export class Partie {
   private chasseursEnAttente: string[] = [];
   private suiteApresMorts: (() => void) | null = null;
   journal: Evenement[] = [];
+  // Récap de fin de partie (jamais dans les vues avant la phase « fin »)
+  chronique: TourRecap[] = [];
+  private momentRecap: 'nuit' | 'jour' = 'nuit';
+  private rolesDepart: Record<string, RoleId> = {};
+  private causesRecap: Record<string, string> = {}; // cause précise d'une mort à l'aube (loups, gml, tétanos…)
+  recapFin: Recap | null = null;
   secrets = new Map<string, Evenement[]>();
   private messages: Message[] = [];
   private msgId = 0;
@@ -224,6 +255,14 @@ export class Partie {
     this.bus.changement();
   }
 
+  // Ajoute un fait au récap, dans le bloc du tour en cours (Nuit n ou Jour n)
+  private noter(f: FaitRecap) {
+    if (this.phase === 'lobby' || this.phase === 'fin') return;
+    const n = Math.max(1, this.tour), moment = this.momentRecap;
+    let bloc = this.chronique.at(-1);
+    if (!bloc || bloc.moment !== moment || bloc.n !== n) { bloc = { moment, n, faits: [] }; this.chronique.push(bloc); }
+    bloc.faits.push(f);
+  }
   private evenement(e: Evenement) {
     this.journal.push(e);
     this.systeme(e.texte, e.type === 'mort' ? 'mort' : 'info');
@@ -244,7 +283,8 @@ export class Partie {
     if (!j && !this.attente.some(a => a.id === id) && !this.spectateurs.has(id)) return;
     this.annulerDepart(id);
     const enJeu = !['lobby', 'fin'].includes(this.phase);
-    const delai = (this.joueur(id) && enJeu ? 60 : 15) * 1000;
+    // En partie : 3 minutes (téléphone en arrière-plan, changement de réseau, page rechargée) ; au salon : 30 secondes.
+    const delai = (this.joueur(id) && enJeu ? DELAI_RETOUR_JEU : DELAI_RETOUR_SALON) * 1000;
     const t = setTimeout(() => { this.departs.delete(id); const x = this.joueur(id); if (!x || !x.connecte) this.quitter(id); }, delai);
     t.unref?.();
     this.departs.set(id, t);
@@ -408,6 +448,7 @@ export class Partie {
     this.phase = 'lobby'; this.etape = null; this.tour = 0; this.vainqueur = null; this.finPhase = 0;
     this.potions = { vie: true, mort: true };
     this.journal = []; this.secrets.clear(); this.votes.clear(); this.messages = [];
+    this.chronique = []; this.recapFin = null; this.rolesDepart = {}; this.causesRecap = {};
     this.chasseursEnAttente = []; this.suiteApresMorts = null;
     for (const j of this.joueurs) { j.role = undefined; j.vivant = true; }
     // Retour au salon : chacun reste à sa place du cercle de la partie
@@ -485,6 +526,8 @@ export class Partie {
     this.loupMort = false; this.renardActif = true; this.tetanos = null; this.enfantModele = null; this.enfantFait = false;
     this.maire = null; this.electionFaite = false; this.votesMaire.clear(); this.successionEnAttente = null;
     this.corbeauMarque = null; this.anciensBlesses.clear(); this.idiotsReveles.clear();
+    this.chronique = []; this.recapFin = null; this.momentRecap = 'nuit'; this.causesRecap = {};
+    this.rolesDepart = Object.fromEntries(this.joueurs.map(j => [j.id, j.role!]));
     this.passer('distribution', DUREES_FIXES.distribution, () => this.debutNuit());
     this.annoncer('distribution', 'Les cartes sont distribuées.');
     this.bus.animation('distribution');
@@ -505,7 +548,7 @@ export class Partie {
   private avecRole(r: RoleId) { return this.vivants().filter(j => j.role === r); }
 
   private debutNuit() {
-    this.tour++;
+    this.tour++; this.momentRecap = 'nuit';
     this.votesLoups.clear(); this.cibleLoups = null; this.voyanteFait = false;
     this.soinUtilise = false; this.poisonCible = null; this.sorcierePasse = false;
     this.protege = null; this.salvateurFait = false; this.corbeauMarque = null; this.corbeauFait = false;
@@ -558,7 +601,11 @@ export class Partie {
   }
 
   private finEtape() {
-    if (this.etape === 'loups') this.cibleLoups = this.majorite(this.votesLoups, true);
+    if (this.etape === 'loups') {
+      this.cibleLoups = this.majorite(this.votesLoups, true);
+      const loups = this.vivants().filter(j => estLoup(j.role)).map(j => j.id);
+      this.noter({ k: 'loups', cibles: loups, cible: this.cibleLoups, votes: [...this.votesLoups].filter(([l]) => loups.includes(l)).map(([de, pour]) => ({ de, pour, poids: 1 })) });
+    }
     if (this.etape === 'cupidon' && !this.amoureux) this.cupidonChoix = [];
     this.etapeSuivante();
   }
@@ -618,11 +665,14 @@ export class Partie {
         chagrin: 'est mort de chagrin',
       };
       this.evenement({ t: Date.now(), type: 'mort', cible: id, role: j.role, texte: `${j.nom} ${raisons[cause] || 'est mort'}. C'était ${FEMININ[j.role!] ? 'la' : 'le'} ${role.nom}.` });
+      this.noter({ k: 'mort', cible: id, role: j.role, cause: this.causesRecap[id] || cause, qui: par ?? (cause === 'chagrin' ? this.amoureux?.find(x => x !== id) : undefined) });
+      delete this.causesRecap[id];
       this.bus.animation('mort', { id, role: j.role, cause, par: par ?? null, parRole: par ? this.joueur(par)?.role ?? null : null });
       if (j.role === 'chasseur' && cause !== 'expulsion' && cause !== 'abandon' && !this.pouvoirsPerdus) this.chasseursEnAttente.push(id);
       // L'Ancien tué par le village (vote, potion de mort, balle du chasseur) : tous les villageois perdent leurs pouvoirs
       if (j.role === 'ancien' && ['vote', 'poison', 'chasseur'].includes(cause) && !this.pouvoirsPerdus) {
         this.pouvoirsPerdus = true;
+        this.noter({ k: 'pouvoirs', cible: id, role: 'ancien' });
         this.evenement({ t: Date.now(), type: 'info', cible: id, role: 'ancien', texte: "Le village a tué l'Ancien ! Accablés de honte, tous les villageois perdent leurs pouvoirs jusqu'à la fin de la partie." });
       }
       if (estLoup(j.role)) this.loupMort = true;
@@ -632,6 +682,7 @@ export class Partie {
         const enfant = this.vivants().find(x => x.role === 'enfant');
         if (enfant) {
           enfant.role = 'loup';
+          this.noter({ k: 'enfant-loup', qui: enfant.id, cible: id });
           this.secret(enfant.id, `Ton modèle ${j.nom} est mort. Tu deviens loup-garou et rejoins la meute.`);
           for (const l of this.vivants().filter(x => estLoup(x.role) && x.id !== enfant.id)) this.secret(l.id, `${enfant.nom} était l'enfant sauvage : il rejoint la meute.`);
         }
@@ -647,9 +698,12 @@ export class Partie {
   private aube() {
     this.etape = null;
     const morts = new Set<string>();
+    this.noter({ k: 'aube' });
     let victime = this.cibleLoups && !this.soinUtilise ? this.cibleLoups : null;
-    if (victime && victime === this.protege) victime = null; // protégé par le salvateur
+    if (victime && victime === this.protege) { victime = null; this.noter({ k: 'protection', cible: this.protege }); } // protégé par le salvateur
+    if (this.gmlCible && this.gmlCible === this.protege && this.gmlCible !== this.cibleLoups) this.noter({ k: 'protection', cible: this.protege });
     if (victime && this.joueur(victime)?.role === 'ancien' && !this.anciensBlesses.has(victime)) {
+      this.noter({ k: 'ancien', cible: victime, role: 'ancien' });
       this.anciensBlesses.add(victime);
       this.secret(victime, 'Les loups t\'ont attaqué cette nuit, mais tu as survécu. La prochaine attaque sera fatale.');
       victime = null;
@@ -662,20 +716,29 @@ export class Partie {
     if (victime && this.joueur(victime)?.role === 'chevalier' && !this.pouvoirsPerdus) {
       const ordre = this.joueurs, i = ordre.findIndex(j => j.id === victime);
       for (let k = 1; k < ordre.length; k++) { const l = ordre[(i + k) % ordre.length]; if (l.vivant && estLoup(l.role)) { this.tetanos = l.id; break; } }
+      if (this.tetanos) this.noter({ k: 'tetanos', qui: victime, cible: this.tetanos });
     }
     if (this.gmlCible && this.gmlCible !== this.protege && this.joueur(this.gmlCible)?.vivant) morts.add(this.gmlCible);
     if (this.loupBlancCible && this.joueur(this.loupBlancCible)?.vivant) morts.add(this.loupBlancCible);
     if (this.poisonCible) morts.add(this.poisonCible);
     this.mortsNuit = [...morts];
+    // Cause précise de chaque mort pour le récap (les dernières affectations l'emportent)
+    for (const [id, c] of [[this.gmlCible, 'gml'], [this.loupBlancCible, 'loupblanc'], [victime, 'loups']] as [string | null, string][]) if (id && morts.has(id)) this.causesRecap[id] = c;
+    for (const id of morts) if (!this.causesRecap[id]) this.causesRecap[id] = 'tetanos';
+    if (this.poisonCible) delete this.causesRecap[this.poisonCible];
+    if (!morts.size) this.noter({ k: 'personne' });
     const nbMorts = Math.min(2, this.mortsNuit.length);
     this.annoncer('jour', ['Le jour se lève. Personne n\'est mort.', 'Le jour se lève. Un mort cette nuit.', 'Le jour se lève. Deux morts cette nuit.'][nbMorts], 'jour_' + nbMorts);
     this.tuer(this.mortsNuit.filter(x => x !== this.poisonCible), 'nuit');
     if (this.poisonCible) this.tuer([this.poisonCible], 'poison');
+    this.causesRecap = {};
+    this.momentRecap = 'jour';
     // Montreur d'ours : l'ours grogne si un loup est assis à côté de lui
     const ours = this.vivants().find(j => j.role === 'ours');
     if (ours && !this.pouvoirsPerdus) {
       const v = this.vivants(), i = v.findIndex(j => j.id === ours.id);
       const voisins = v.length > 1 ? [v[(i - 1 + v.length) % v.length], v[(i + 1) % v.length]] : [];
+      this.noter({ k: 'ours', qui: ours.id, ok: voisins.some(j => estLoup(j.role)) });
       this.systeme(voisins.some(j => estLoup(j.role)) ? "L'ours du montreur grogne… Un loup rôde tout près de lui." : "L'ours du montreur reste calme ce matin.", 'annonce');
     }
     this.bus.animation('lever');
@@ -689,7 +752,7 @@ export class Partie {
     if (v) return this.terminer(v);
     while (this.chasseursEnAttente.length && !this.joueur(this.chasseursEnAttente[0])) this.chasseursEnAttente.shift();
     if (this.chasseursEnAttente.length) {
-      this.passer('chasseur', DUREES_FIXES.chasseur, () => { this.chasseursEnAttente.shift(); this.apresMorts(); });
+      this.passer('chasseur', DUREES_FIXES.chasseur, () => { const c = this.chasseursEnAttente.shift(); if (c) this.noter({ k: 'tir-rate', qui: c }); this.apresMorts(); });
       this.annoncer('chasseur', 'Le chasseur va tirer…');
       this.bus.changement();
       return;
@@ -697,7 +760,7 @@ export class Partie {
     if (this.successionEnAttente) {
       const ancien = this.successionEnAttente;
       this.passer('succession', DUREES_FIXES.chasseur, () => {
-        const v = this.vivants(); if (this.successionEnAttente && v.length) this.nommerMaire(v[randomInt(v.length)].id, true);
+        const v = this.vivants(); if (this.successionEnAttente && v.length) { const s = v[randomInt(v.length)].id; this.nommerMaire(s, true); this.noter({ k: 'succession', qui: ancien, cible: s, ok: true }); }
         this.successionEnAttente = null; this.apresMorts();
       });
       this.annoncer('succession', `${this.joueur(ancien)?.nom || 'Le maire'} désigne son successeur…`);
@@ -723,6 +786,7 @@ export class Partie {
   private finElection() {
     const elu = this.majorite(this.votesMaire, true) || (() => { const v = this.vivants(); return v.length ? v[randomInt(v.length)].id : null; })();
     if (elu) this.nommerMaire(elu, !this.votesMaire.size);
+    this.noter({ k: 'election', cible: elu, ok: !this.votesMaire.size, votes: [...this.votesMaire].filter(([v, c]) => this.joueur(v)?.vivant && this.joueur(c)?.vivant).map(([de, pour]) => ({ de, pour, poids: 1 })) });
     this.debat();
   }
 
@@ -755,23 +819,36 @@ export class Partie {
     if (bonus) { const n = this.joueur(bonus)!.nom; compte.set(n, [...(compte.get(n) || []), 'corbeau', 'corbeau']); }
     const recap = [...compte].sort((x, y) => y[1].length - x[1].length).map(([nom, qui]) => `${nom} ${qui.length} voix (${[...new Set(qui)].map(q => q === 'corbeau' ? '+2 du corbeau' : q).join(', ')})`);
     this.systeme(recap.length ? `Résultat du vote : ${recap.join(' · ')}` : 'Personne n\'a voté.', 'vote');
+    {
+      const maire = this.maire && this.joueur(this.maire)?.vivant ? this.maire : null;
+      const votes = [...this.votes].filter(([v, c]) => this.joueur(v)?.vivant && this.joueur(c)?.vivant).map(([de, pour]) => ({ de, pour, poids: de === maire ? 2 : 1 }));
+      const total = new Map<string, number>();
+      for (const v of votes) total.set(v.pour, (total.get(v.pour) || 0) + v.poids);
+      if (bonus) total.set(bonus, (total.get(bonus) || 0) + 2);
+      const max = Math.max(0, ...total.values());
+      const egalite = [...total.values()].filter(n => n === max).length > 1;
+      const absents = this.vivants().filter(j => !this.idiotsReveles.has(j.id) && !votes.some(v => v.de === j.id)).map(j => j.id);
+      this.noter({ k: 'vote', votes, absents, corbeau: bonus, egalite, cible: elu, ok: egalite && !!elu });
+    }
     this.annoncer('verdict', elu ? 'Le village a rendu son verdict.' : 'Pas de majorité.', elu ? 'verdict_oui' : 'verdict_non');
     // Égalité : le bouc émissaire est sacrifié
     const bouc = this.vivants().find(j => j.role === 'bouc');
     if (!elu && bouc && !this.pouvoirsPerdus && [...this.votes].some(([v, c]) => this.joueur(v)?.vivant && this.joueur(c)?.vivant)) {
       elu = bouc.id;
+      this.noter({ k: 'bouc', cible: bouc.id, role: 'bouc' });
       this.systeme(`Égalité ! ${bouc.nom}, le bouc émissaire, est sacrifié.`, 'vote');
     }
     const idiot = elu ? this.joueur(elu) : null;
     if (idiot && idiot.role === 'idiot' && !this.idiotsReveles.has(idiot.id) && !this.pouvoirsPerdus) {
       this.idiotsReveles.add(idiot.id);
+      this.noter({ k: 'idiot', cible: idiot.id, role: 'idiot' });
       this.evenement({ t: Date.now(), type: 'info', cible: idiot.id, role: 'idiot', texte: `${idiot.nom} était l'Idiot du village ! Le village l'épargne, mais il ne pourra plus voter.` });
       this.bus.animation('revelation', { id: idiot.id, role: 'idiot' });
       elu = null;
     }
     this.eliminesVote = elu;
     if (elu) this.tuer([elu], 'vote');
-    else this.evenement({ t: Date.now(), type: 'info', texte: 'Personne n\'est éliminé.' });
+    else { this.evenement({ t: Date.now(), type: 'info', texte: 'Personne n\'est éliminé.' }); if (!idiot) this.noter({ k: 'epargne' }); }
     this.suiteApresMorts = () => this.debutNuit();
     this.passer('verdict', DUREES_FIXES.verdict, () => this.apresMorts());
     this.bus.changement();
@@ -809,6 +886,12 @@ export class Partie {
     this.arreterMinuteur();
     this.phase = 'fin'; this.etape = null; this.vainqueur = v; this.finPhase = 0;
     this.chasseursEnAttente = [];
+    // Récap figé à la fin : il reste complet même si des joueurs quittent l'écran de fin
+    this.recapFin = {
+      vainqueur: v, nuits: this.tour, amoureux: this.amoureux, maire: this.maire,
+      joueurs: this.joueurs.map(j => ({ id: j.id, nom: j.nom, avatar: j.avatar, apparence: j.apparence ?? null, roleDepart: this.rolesDepart[j.id], role: j.role, vivant: j.vivant, gagnant: this.gagne(j) })),
+      tours: this.chronique,
+    };
     const textesFin = {
       village: 'Les villageois ont chassé tous les loups. Le village est sauvé !',
       loups: 'Les loups-garous ont dévoré le village. La meute l\'emporte !',
@@ -845,7 +928,7 @@ export class Partie {
     if (type === 'succeder') {
       if (this.phase !== 'succession' || this.successionEnAttente !== id) refuser("Ce n'est pas à toi de choisir.");
       exigerCibleVivante();
-      this.successionEnAttente = null; this.nommerMaire(cible!);
+      this.successionEnAttente = null; this.nommerMaire(cible!); this.noter({ k: 'succession', qui: id, cible });
       this.arreterMinuteur(); this.apresMorts(); this.bus.changement(); return;
     }
     if (type === 'voter') {
@@ -884,6 +967,7 @@ export class Partie {
       if (cible === id) refuser('Choisis un autre joueur.');
       this.voyanteFait = true;
       this.secret(id, `Tu as vu que ${c!.nom} est ${ROLES[c!.role!].nom}.`, c!.id, c!.role);
+      this.noter({ k: 'voyante', qui: id, cible: c!.id, role: c!.role });
     } else if (type === 'mordre') {
       if (this.etape !== 'loups' || !estLoup(moi.role)) refuser("Ce n'est pas ton tour.");
       exigerCibleVivante();
@@ -894,19 +978,21 @@ export class Partie {
       if (!this.potions.vie) refuser('Ta potion de vie est déjà utilisée.');
       if (!this.cibleLoups) refuser("Personne n'a été attaqué cette nuit.");
       this.potions.vie = false; this.soinUtilise = true;
+      this.noter({ k: 'sauve', qui: id, cible: this.cibleLoups });
       if (!this.potions.mort) this.sorcierePasse = true;
     } else if (type === 'empoisonner') {
       if (this.etape !== 'sorciere' || moi.role !== 'sorciere') refuser("Ce n'est pas ton tour.");
       if (!this.potions.mort) refuser('Ta potion de mort est déjà utilisée.');
       exigerCibleVivante();
       this.potions.mort = false; this.poisonCible = cible!;
+      this.noter({ k: 'poison', qui: id, cible });
       this.sorcierePasse = true;
     } else if (type === 'passer') {
       if (this.etape === 'sorciere' && moi.role === 'sorciere') this.sorcierePasse = true;
       else if (this.etape === 'corbeau' && moi.role === 'corbeau') this.corbeauFait = true;
       else if (this.etape === 'loupnoir' && moi.role === 'loupnoir') this.loupNoirFait = true;
       else if (this.etape === 'flute' && moi.role === 'flute') this.fluteFait = true;
-      else if (this.etape === 'voleur' && moi.role === 'voleur') { this.voleurFait = true; this.secret(id, 'Tu ne voles personne : tu restes avec le village.'); }
+      else if (this.etape === 'voleur' && moi.role === 'voleur') { this.voleurFait = true; this.noter({ k: 'voleur-passe', qui: id }); this.secret(id, 'Tu ne voles personne : tu restes avec le village.'); }
       else refuser("Ce n'est pas ton tour.");
     } else if (type === 'unir') {
       if (this.etape !== 'cupidon' || moi.role !== 'cupidon' || this.cupidonFait) refuser("Ce n'est pas ton tour.");
@@ -916,6 +1002,7 @@ export class Partie {
       if (this.cupidonChoix.length === 2) {
         const [a, b] = this.cupidonChoix.map(x => this.joueur(x)!);
         this.amoureux = [a.id, b.id]; this.cupidonFait = true;
+        this.noter({ k: 'cupidon', qui: id, cibles: [a.id, b.id] });
         const nomRole = (x: Joueur) => `${x.nom} (${ROLES[x.role!].nom})`;
         this.secret(a.id, `Cupidon t'a lié à ${nomRole(b)}. Si l'un de vous meurt, l'autre meurt de chagrin.`);
         this.secret(b.id, `Cupidon t'a lié à ${nomRole(a)}. Si l'un de vous meurt, l'autre meurt de chagrin.`);
@@ -926,6 +1013,7 @@ export class Partie {
       exigerCibleVivante();
       if (cible === id) refuser('Choisis un autre joueur.');
       this.enfantModele = cible!; this.enfantFait = true;
+      this.noter({ k: 'modele', qui: id, cible });
       this.secret(id, `${c!.nom} est ton modèle. S'il meurt, tu deviendras loup-garou.`);
     } else if (type === 'flairer') {
       if (this.etape !== 'renard' || moi.role !== 'renard' || this.renardFait) refuser("Ce n'est pas ton tour.");
@@ -934,6 +1022,7 @@ export class Partie {
       const groupe = [...new Set([v[(i - 1 + v.length) % v.length], v[i], v[(i + 1) % v.length]])];
       const noms = groupe.map(j => j.nom).join(', ');
       this.renardFait = true;
+      this.noter({ k: 'renard', qui: id, cible, cibles: groupe.map(j => j.id), ok: groupe.some(j => estLoup(j.role)) });
       if (groupe.some(j => estLoup(j.role))) this.secret(id, `Ton flair est formel : un loup se cache parmi ${noms}.`);
       else { this.renardActif = false; this.secret(id, `Aucun loup parmi ${noms}. Tu perds ton flair.`); }
     } else if (type === 'devorer') {
@@ -941,30 +1030,35 @@ export class Partie {
       exigerCibleVivante();
       if (!estLoup(c!.role) || cible === id) refuser('Le loup blanc ne peut dévorer qu\'un autre loup.');
       this.loupBlancCible = cible!; this.loupBlancFait = true;
+      this.noter({ k: 'loupblanc', qui: id, cible });
       this.secret(id, `Tu dévores ${c!.nom} cette nuit.`);
     } else if (type === 'devorer2') {
       if (this.etape !== 'gml' || moi.role !== 'gml' || this.gmlFait) refuser("Ce n'est pas ton tour.");
       exigerCibleVivante();
       if (estLoup(c!.role) || cible === this.cibleLoups) refuser('Choisis une autre victime.');
       this.gmlCible = cible!; this.gmlFait = true;
+      this.noter({ k: 'gml', qui: id, cible });
       this.secret(id, `Tu dévores aussi ${c!.nom} cette nuit.`);
     } else if (type === 'proteger') {
       if (this.etape !== 'salvateur' || moi.role !== 'salvateur' || this.salvateurFait) refuser("Ce n'est pas ton tour.");
       exigerCibleVivante();
       if (cible === this.dernierProtege) refuser('Tu ne peux pas protéger la même personne deux nuits de suite.');
       this.protege = cible!; this.salvateurFait = true;
+      this.noter({ k: 'protege', qui: id, cible });
       this.secret(id, `Tu protèges ${c!.nom} cette nuit.`);
     } else if (type === 'marquer') {
       if (this.etape !== 'corbeau' || moi.role !== 'corbeau' || this.corbeauFait) refuser("Ce n'est pas ton tour.");
       exigerCibleVivante();
       if (cible === id) refuser('Choisis un autre joueur.');
       this.corbeauMarque = cible!; this.corbeauFait = true;
+      this.noter({ k: 'corbeau', qui: id, cible });
       this.secret(id, `Tu as désigné ${c!.nom} : il aura 2 voix contre lui demain.`);
     } else if (type === 'infecter') {
       if (this.etape !== 'loupnoir' || moi.role !== 'loupnoir' || this.loupNoirFait || this.infectionUtilisee) refuser("Ce n'est pas ton tour.");
       if (!this.cibleLoups || cible !== this.cibleLoups) refuser('Tu ne peux infecter que la victime de la meute.');
       const v = this.joueur(this.cibleLoups)!;
       v.role = 'loup'; this.cibleLoups = null; this.infectionUtilisee = true; this.loupNoirFait = true;
+      this.noter({ k: 'infection', qui: id, cible: v.id });
       this.secret(v.id, 'Le loup noir t\'a infecté : tu es maintenant Loup-Garou. Tu chasses avec la meute dès la nuit prochaine.', undefined, 'loup');
       for (const l of this.vivants().filter(x => estLoup(x.role) && x.id !== v.id)) this.secret(l.id, `${v.nom} a été infecté : il rejoint la meute.`);
     } else if (type === 'charmer') {
@@ -976,6 +1070,7 @@ export class Partie {
       const voulu = Math.min(2, this.fluteChoix.length + this.ciblesFlute(moi).filter(x => !this.fluteChoix.includes(x)).length);
       if (this.fluteChoix.length >= voulu) {
         for (const x of this.fluteChoix) this.envoutes.add(x);
+        this.noter({ k: 'flute', qui: id, cibles: [...this.fluteChoix] });
         const noms = [...this.envoutes].map(x => this.joueur(x)?.nom).filter(Boolean).join(', ');
         for (const x of this.fluteChoix) this.secret(x, `La mélodie du joueur de flûte t'a envoûté. Les envoûtés : ${noms}.`);
         this.secret(id, `Tu as envoûté ${this.fluteChoix.map(x => this.joueur(x)!.nom).join(' et ')}.`);
@@ -987,6 +1082,7 @@ export class Partie {
       if (cible === id) refuser('Choisis un autre joueur.');
       const vole = c!.role!;
       moi.role = vole; c!.role = 'villageois'; this.voleurFait = true;
+      this.noter({ k: 'voleur', qui: id, cible, role: vole });
       this.secret(id, `Tu as volé la carte de ${c!.nom} : tu es maintenant ${ROLES[vole].nom}.`, cible!, vole);
       this.secret(cible!, 'Pendant la nuit, le voleur a pris ta carte : tu es maintenant Villageois.', undefined, 'villageois');
     } else refuser('Action inconnue.');
@@ -1125,6 +1221,7 @@ export class Partie {
           pos: this.positionSalon(j.id),
           role: this.roleVisible(moi, j),
           vote: voteVisible ? this.votes.get(j.id) || null : null,
+          voteMaire: this.phase === 'election' ? this.votesMaire.get(j.id) || null : null, // public : déjà annoncé dans le chat
           envoute: (moi?.role === 'flute' || (moi && this.envoutes.has(moi.id)) || this.phase === 'fin') && this.envoutes.has(j.id) ? true : undefined,
           choixLoup: loupsVoient && estLoup(j.role) ? this.votesLoups.get(j.id) || null : null,
         })),
@@ -1141,6 +1238,8 @@ export class Partie {
         amoureux: moi && this.amoureux?.includes(moi.id) ? this.amoureux : this.phase === 'fin' ? this.amoureux : undefined,
         idiots: [...this.idiotsReveles],
         gagnants: this.phase === 'fin' ? this.joueurs.filter(j => this.gagne(j)).map(j => j.id) : undefined,
+        // Récap complet (actions secrètes comprises) : uniquement une fois la partie terminée
+        recap: this.phase === 'fin' ? this.recapFin ?? undefined : undefined,
       },
     };
   }
@@ -1156,6 +1255,7 @@ export class Partie {
         pos: this.positionSalon(j.id),
         role: this.phase === 'fin' || !j.vivant || this.idiotsReveles.has(j.id) ? j.role : undefined,
         vote: voteVisible ? this.votes.get(j.id) || null : null,
+        voteMaire: this.phase === 'election' ? this.votesMaire.get(j.id) || null : null,
       })),
       journal: this.journal.slice(-8),
       amoureux: this.phase === 'fin' ? this.amoureux : undefined,
